@@ -16,7 +16,8 @@
     "6C-M1-Colapso_de_Vicente",
     "7C-M1-Cenando_pez",
     "8C-M1-Barca_y_muerte_Vicente",
-    "9C-M1-Vicente_y_las_lilas"
+    "9C-M1-Vicente_y_las_lilas",
+    "10C-M1-Final"
   ],
   "datos": {
     "0C-M1-Nacimiento": {
@@ -670,7 +671,7 @@
       "lamparas": {},
       "scripted_scene": {
         "type": "laberintos_sunset_sequence",
-        "summary": "09:04 | onda acelerada hasta 397.150 | estrobo hasta 407.500 | rojo mínimo | sin L8",
+        "summary": "09:04 | onda hasta 06:20 | estrobo visible hasta 06:47.500 | fuego bajo final | sin L8",
         "duration_ms": 544000,
         "tick_ms": 80,
         "realtime_timeline": true,
@@ -1076,7 +1077,6 @@
             "lamps": [
               "L9",
               "L10",
-              "L11",
               "L12",
               "L13",
               "L14",
@@ -1137,7 +1137,7 @@
             }
           },
           {
-            "at_ms": 397150,
+            "at_ms": 380000,
             "fade_ms": 0,
             "lamps": [
               "L9",
@@ -1374,7 +1374,7 @@
         },
         "perimeter_wave": {
           "start_ms": 268800,
-          "end_ms": 397150,
+          "end_ms": 380000,
           "lamps": [
             "L16",
             "L17",
@@ -1393,7 +1393,7 @@
           "brillo_max": 255,
           "period_ms": 5000,
           "period_start_ms": 5000,
-          "period_end_ms": 600,
+          "period_end_ms": 1600,
           "frame_ms": 60,
           "entry_ms": 3000,
           "settle_ms": 0,
@@ -1402,7 +1402,7 @@
           "acceleration_power": 1.4
         },
         "simultaneous_strobe": {
-          "start_ms": 397150,
+          "start_ms": 380000,
           "end_ms": 407500,
           "lamps": [
             "L9",
@@ -1419,14 +1419,45 @@
           "h": 28,
           "s": 0.92,
           "brillo_on": 255,
-          "brillo_off": 0,
-          "on_ms": 60,
-          "off_ms": 60
+          "brillo_off": 8,
+          "on_ms": 180,
+          "off_ms": 120
+        },
+        "final_fire": {
+          "start_ms": 407500,
+          "end_ms": 544000,
+          "lamps": [
+            "L9",
+            "L10",
+            "L11",
+            "L12",
+            "L13",
+            "L14",
+            "L15",
+            "L16",
+            "L17",
+            "L18"
+          ],
+          "h": 2,
+          "s": 0.79,
+          "brillo_inicio": 3,
+          "brillo_min": 8,
+          "brillo_max": 24,
+          "frame_ms": 240,
+          "entry_ms": 900,
+          "periods_ms": [
+            2600,
+            3100,
+            3700,
+            4300,
+            4900
+          ],
+          "shared_period_ms": 7600
         }
       },
       "from_bank": "0C-M3-Lucha_pieles",
-      "bank_description": "Tercer momento de la introducción, sincronizado con intro_lucha_pieles.wav (09:04). Desde blackout, las diez lámparas activas del rectángulo, L9 a L18, entran mediante un fade de 14 segundos. Dos tonos de piel se alternan alrededor del perímetro hasta media intensidad I128. Entre 00:14.250 y 00:28.325 aparecen cinco alertas crecientes. En 00:31.100 irrumpe un pulso violento y comienza un estrobo sincronizado con los picos reales del audio. Desde 01:01.750 hasta 01:31.950 continúa el ritmo mientras los dos grupos intercambian sus colores en cada pulso. Enseguida el grupo rojizo transiciona durante 5 segundos al tono claro amarillento del otro grupo; todas bajan luego a I077 en 01:41.760 y a I046 en 01:52.700. Desde allí las diez lámparas se encienden progresivamente como un conjunto de velas y construyen una atmósfera cálida, íntima y romántica hasta 04:23.800, migrando suavemente hacia naranja. Luego suben juntas a I255 en un fade de 5 segundos y una señal luminosa recorre el rectángulo, acelerando hasta convertirse en un estrobo viajero en 06:37.150. Desde allí todo el rectángulo entra en estrobo simultáneo hasta el corte drástico de 06:47.500, cuando queda en rojo mínimo C-H002-S079-I003. L8 permanece apagada.",
-      "updated_at": "2026-11-07T02:11:21"
+      "bank_description": "Tercer momento de la introducción, sincronizado con intro_lucha_pieles.wav (09:04). La onda espacial termina en 06:20 y da paso a un estrobo simultáneo visible de 180/120 ms hasta el impacto de 06:47.500. Desde allí todas las lámparas conservan C-H002-S079 y producen un fuego tenue entre I008 e I024 hasta el final. L8 permanece apagada.",
+      "updated_at": "2026-11-14T11:20:00"
     },
     "0-Blackout": {
       "tipo": "escena_luces",
@@ -3526,8 +3557,8 @@
       "lamparas": {},
       "scripted_scene": {
         "type": "laberintos_cenando_pez",
-        "summary": "04:18.023 impacto | 05:49 H342 | latido L8 | onda H294 | cierre L13/L14/L15",
-        "duration_ms": 416000,
+        "summary": "03:52.304 impacto | 05:23.281 H342 | latido L8 | onda H294 | cierre L13/L14/L15",
+        "duration_ms": 390281,
         "tick_ms": 250,
         "initial_source_scene": "6C-M1-Colapso_de_Vicente",
         "target_group": "bichos",
@@ -3646,7 +3677,7 @@
           }
         },
         "blue_expansion": {
-          "at_ms": 128000,
+          "at_ms": 102281,
           "lamps": [
             "L13",
             "L18"
@@ -3656,7 +3687,7 @@
           "brillo": 180
         },
         "warm_group_change": {
-          "at_ms": 176000,
+          "at_ms": 150281,
           "lamps": [
             "L15",
             "L17",
@@ -3669,7 +3700,7 @@
           "preview_h": 34
         },
         "warm_group_restore": {
-          "at_ms": 183900,
+          "at_ms": 158181,
           "blue_lamps": [
             "L17",
             "L18",
@@ -3681,7 +3712,7 @@
           ]
         },
         "unify_l16": {
-          "at_ms": 191097,
+          "at_ms": 165378,
           "lamps": [
             "L12",
             "L13",
@@ -3695,8 +3726,8 @@
           "brillo": 255
         },
         "red_tension_transition": {
-          "start_ms": 191097,
-          "end_ms": 258023,
+          "start_ms": 165378,
+          "end_ms": 232304,
           "tick_ms": 180,
           "lamps": [
             "L12",
@@ -3713,10 +3744,10 @@
           }
         },
         "red_impact": {
-          "at_ms": 258023,
+          "at_ms": 232304,
           "duration_ms": 3000,
           "tick_ms": 70,
-          "expansion_at_ms": 258023,
+          "expansion_at_ms": 232304,
           "return_fade_ms": 0,
           "color": {
             "h": 0,
@@ -3809,8 +3840,8 @@
           ]
         },
         "post_impact_transition": {
-          "start_ms": 261023,
-          "end_ms": 349000,
+          "start_ms": 235304,
+          "end_ms": 323281,
           "tick_ms": 180,
           "lamps": [
             "L9",
@@ -3836,8 +3867,8 @@
           }
         },
         "l8_heartbeat": {
-          "start_ms": 349000,
-          "end_ms": 370000,
+          "start_ms": 323281,
+          "end_ms": 344281,
           "tick_ms": 70,
           "period_ms": 1000,
           "lamp": "L8",
@@ -3847,8 +3878,8 @@
           "brillo_max": 180
         },
         "active_wave": {
-          "start_ms": 370000,
-          "end_ms": 400000,
+          "start_ms": 344281,
+          "end_ms": 374281,
           "tick_ms": 120,
           "period_ms": 5200,
           "lamps": [
@@ -3868,8 +3899,8 @@
           "brillo_max": 180
         },
         "final_transition": {
-          "start_ms": 400000,
-          "end_ms": 415000,
+          "start_ms": 374281,
+          "end_ms": 389281,
           "tick_ms": 160,
           "target_lamps": [
             "L15",
@@ -3896,8 +3927,8 @@
         }
       },
       "from_bank": "7C-M1-Cenando_pez",
-      "bank_description": "Cenando pez está sincronizada con los 06:56 de Cuadro7.wav. Comienza exactamente desde el cierre de 6C-M1. Durante los primeros diez segundos L9 a L17 se apagan mediante fade, mientras L18 transiciona desde B-T000-I255 hasta C-H013-S090-I255 #FF4B19. Desde 00:10 L18 queda sola; en 00:21.500 se encienden simultáneamente L16, L17, L15, L13 y L12. Entre 00:48 y 01:40 L17 recorre una ola azul y queda en H240 I180. En 02:08 L13 y L18 se suman al azul; entre 02:56 y 03:03.900 las cinco pasan a B-T129-I255 y recuperan el estado anterior. En 03:11.097 todas las activas adoptan el tono de L16 y avanzan solo hasta H006/S097/I210. En 04:18.023 el impacto H000/I255 entra en L9-L20 excepto L8. Al terminar se apagan L14, L15 y L16; las nueve restantes llegan a C-H342-S100-I255 #FF004C en 05:49. L8 late rápidamente en C-H294-S038-I180 hasta 06:10; después una onda del mismo tono recorre las nueve lámparas activas hasta 06:40. La transición final deja únicamente L13, L14 y L15 en C-H295-S023-I180 #FAC4FF a las 06:55.",
-      "updated_at": "2026-10-21T00:00:00"
+      "bank_description": "Cenando pez está sincronizada con los 06:30.281 de Cuadro7_v2.wav. La apertura y la ola azul de L17 hasta 01:40 se mantienen intactas. Tras la sección eliminada, L13 y L18 se suman al azul en 01:42.281. El bloque cálido sucede entre 02:30.281 y 02:38.181; la tensión comienza en 02:45.378 y culmina con el impacto rojo en 03:52.304. Después las nueve lámparas restantes llegan a C-H342-S100-I255 en 05:23.281, L8 late hasta 05:44.281, la onda recorre el espacio hasta 06:14.281 y el cierre deja únicamente L13, L14 y L15 encendidas desde 06:29.281.",
+      "updated_at": "2026-11-10T12:51:00"
     },
     "8C-M1-Barca_y_muerte_Vicente": {
       "tipo": "escena_luces",
@@ -5033,7 +5064,7 @@
           },
           {
             "at_ms": 33840,
-            "fade_ms": 1000,
+            "fade_ms": 900,
             "lamps": [
               "L11",
               "L10",
@@ -23513,7 +23544,7 @@
       "lamparas": {},
       "scripted_scene": {
         "type": "laberintos_sunset_sequence",
-        "summary": "05:53.103 | cierre azul mínimo | L9/L16/L17/L18 off",
+        "summary": "05:12 blackout | 05:22 tormenta L11 | cierre azul",
         "duration_ms": 353103,
         "tick_ms": 250,
         "realtime_timeline": true,
@@ -23784,37 +23815,37 @@
             }
           },
           {
-            "at_ms": 353103,
+            "at_ms": 330000,
             "fade_ms": 0,
             "mode": "off",
             "lamps": [
               "L9",
+              "L10",
+              "L12",
+              "L13",
+              "L14",
+              "L15",
               "L16",
               "L17",
               "L18"
             ],
             "color": {
-              "h": 224,
-              "s": 0.98,
+              "h": 240,
+              "s": 1.0,
               "brillo": 0
             }
           },
           {
-            "at_ms": 353103,
+            "at_ms": 330000,
             "fade_ms": 0,
             "mode": "colour",
             "lamps": [
-              "L10",
-              "L11",
-              "L12",
-              "L13",
-              "L14",
-              "L15"
+              "L11"
             ],
             "color": {
               "h": 224,
               "s": 0.98,
-              "brillo": 6
+              "brillo": 255
             }
           }
         ],
@@ -23945,27 +23976,95 @@
         },
         "manual_midi_window": {
           "start_ms": 210000,
-          "end_ms": 313000,
+          "end_ms": 312000,
           "mode": "flower_sink",
           "all_lamps_action": "trigger_flower_sink_all",
+          "all_lamps_actions": [
+            "trigger_flower_sink_all",
+            "trigger_flower_sink_all_2",
+            "trigger_flower_sink_all_3",
+            "trigger_flower_sink_all_4"
+          ],
           "exclude_lamps": [
             "L8"
           ],
-          "duration_ms": 10000,
+          "duration_ms": 15000,
           "from_color": {
-            "h": 313,
-            "s": 0.95,
+            "h": 320,
+            "s": 0.96,
             "brillo": 255
           },
           "to_color": {
             "h": 224,
             "s": 0.98,
             "brillo": 255
-          }
+          },
+          "moments": [
+            {
+              "action": "trigger_flower_sink_all",
+              "label": "Lila",
+              "duration_ms": 15000,
+              "from_color": {
+                "h": 320,
+                "s": 0.96,
+                "brillo": 255
+              },
+              "to_color": {
+                "h": 224,
+                "s": 0.98,
+                "brillo": 255
+              }
+            },
+            {
+              "action": "trigger_flower_sink_all_2",
+              "label": "Fucsia",
+              "duration_ms": 15000,
+              "from_color": {
+                "h": 334,
+                "s": 0.98,
+                "brillo": 255
+              },
+              "to_color": {
+                "h": 228,
+                "s": 0.99,
+                "brillo": 205
+              }
+            },
+            {
+              "action": "trigger_flower_sink_all_3",
+              "label": "Carmesi",
+              "duration_ms": 15000,
+              "from_color": {
+                "h": 347,
+                "s": 0.99,
+                "brillo": 255
+              },
+              "to_color": {
+                "h": 234,
+                "s": 1.0,
+                "brillo": 145
+              }
+            },
+            {
+              "action": "trigger_flower_sink_all_4",
+              "label": "Rojo",
+              "duration_ms": 15000,
+              "from_color": {
+                "h": 0,
+                "s": 1.0,
+                "brillo": 255
+              },
+              "to_color": {
+                "h": 240,
+                "s": 1.0,
+                "brillo": 90
+              }
+            }
+          ]
         },
         "closing_transition": {
-          "start_ms": 313000,
-          "end_ms": 353103,
+          "start_ms": 312000,
+          "end_ms": 330000,
           "frame_ms": 160,
           "lamps": [
             "L9",
@@ -23980,67 +24079,1647 @@
             "L18"
           ],
           "target": {
-            "h": 224,
-            "s": 0.98,
-            "brillo": 6
+            "h": 240,
+            "s": 1.0,
+            "brillo": 0
           },
-          "sources": {
-            "L9": {
-              "h": 224,
-              "s": 0.98,
-              "brillo": 255
-            },
-            "L10": {
-              "h": 224,
-              "s": 0.98,
-              "brillo": 255
-            },
+          "targets": {
             "L11": {
               "h": 224,
               "s": 0.98,
               "brillo": 255
+            }
+          },
+          "sources": {
+            "L9": {
+              "h": 240,
+              "s": 1.0,
+              "brillo": 90
+            },
+            "L10": {
+              "h": 240,
+              "s": 1.0,
+              "brillo": 90
+            },
+            "L11": {
+              "h": 240,
+              "s": 1.0,
+              "brillo": 90
             },
             "L12": {
-              "h": 224,
-              "s": 0.98,
-              "brillo": 255
+              "h": 240,
+              "s": 1.0,
+              "brillo": 90
             },
             "L13": {
-              "h": 224,
-              "s": 0.98,
-              "brillo": 255
+              "h": 240,
+              "s": 1.0,
+              "brillo": 90
             },
             "L14": {
-              "h": 224,
-              "s": 0.98,
-              "brillo": 255
+              "h": 240,
+              "s": 1.0,
+              "brillo": 90
             },
             "L15": {
-              "h": 224,
-              "s": 0.98,
-              "brillo": 255
+              "h": 240,
+              "s": 1.0,
+              "brillo": 90
             },
             "L16": {
-              "h": 224,
-              "s": 0.98,
-              "brillo": 255
+              "h": 240,
+              "s": 1.0,
+              "brillo": 90
             },
             "L17": {
-              "h": 224,
-              "s": 0.98,
-              "brillo": 255
+              "h": 240,
+              "s": 1.0,
+              "brillo": 90
             },
             "L18": {
-              "h": 313,
-              "s": 0.95,
-              "brillo": 255
+              "h": 240,
+              "s": 1.0,
+              "brillo": 90
             }
+          }
+        },
+        "storm_warning": {
+          "start_ms": 322000,
+          "opening_end_ms": 330000,
+          "end_ms": 353103,
+          "frame_ms": 80,
+          "entry_ms": 800,
+          "settle_ms": 1400,
+          "lamp": "L11",
+          "opening": {
+            "h": 231,
+            "s": 0.99,
+            "brillo": 187
+          },
+          "base": {
+            "h": 224,
+            "s": 0.98,
+            "brillo": 255
+          },
+          "gust": {
+            "h": 198,
+            "s": 1.0,
+            "brillo": 65
           }
         }
       },
       "from_bank": "9C-M1-Vicente_y_las_lilas",
-      "bank_description": "Escena del cuadro 9 sincronizada con cuadro9.wav (05:53.103). Tras el baile de fiesta y la marea, desde 03:00 hasta 03:30 todas las lámparas activas excepto L18 transicionan hacia C-H224-S098-I255. La composición se sostiene hasta 05:13 y permite intervenciones MIDI Flor al mar. Desde 05:13 todas descienden al azul C-H224-S098-I006; en 05:53.103 se apagan L9, L16, L17 y L18, mientras L10-L15 permanecen al brillo mínimo.",
-      "updated_at": "2026-11-07T12:34:09"
+      "bank_description": "Escena del cuadro 9 sincronizada con cuadro9.wav (05:53.103). Entre 03:30 y 05:12 ofrece cuatro disparadores Lilas al mar de 15 segundos, avanzando por H320, H334, H347 y H000. Entre 05:12 y 05:30 L9, L10 y L12-L18 se apagan progresivamente mientras L11 recupera H224/I255. Desde 05:22 L11 ya recibe ráfagas crecientes; a partir de 05:30 queda sola y oscila de forma notoria entre H224/I255 y H198/I065 para anticipar viento y tormenta. Al final vuelve al azul brillante para enlazar con 10C-M1-Final.",
+      "updated_at": "2026-11-10T15:29:36"
+    },
+    "10C-M1-Final": {
+      "tipo": "escena_luces",
+      "version": 3,
+      "scene_kind": "scripted",
+      "nombre": "10C-M1-Final",
+      "fade_in": 0.0,
+      "fade_out": 0.0,
+      "effects": {},
+      "effects_config": {
+        "version": 1,
+        "active": {}
+      },
+      "effects_layers": [],
+      "lamparas": {},
+      "scripted_scene": {
+        "type": "laberintos_sunset_sequence",
+        "summary": "05:04 | 02:34 electricidad | 03:20 tiempo suspendido | 04:06 tormenta | 04:34 coletazo y fades",
+        "duration_ms": 304000,
+        "tick_ms": 250,
+        "realtime_timeline": true,
+        "realtime_tick_ms": 80,
+        "hard_stop_at_duration": true,
+        "initial_source_scene": "9C-M1-Vicente_y_las_lilas",
+        "target_group": "bichos",
+        "target_lamps": [
+          "L8",
+          "L9",
+          "L10",
+          "L11",
+          "L12",
+          "L13",
+          "L14",
+          "L15",
+          "L16",
+          "L17",
+          "L18"
+        ],
+        "steps": [
+          {
+            "at_ms": 0,
+            "fade_ms": 0,
+            "mode": "off",
+            "lamps": [
+              "L8",
+              "L9",
+              "L10",
+              "L12",
+              "L13",
+              "L14",
+              "L15",
+              "L16",
+              "L17",
+              "L18",
+              "L19",
+              "L20"
+            ],
+            "color": {
+              "h": 224,
+              "s": 0.98,
+              "brillo": 0
+            }
+          },
+          {
+            "at_ms": 0,
+            "fade_ms": 0,
+            "mode": "colour",
+            "lamps": [
+              "L11"
+            ],
+            "color": {
+              "h": 224,
+              "s": 0.98,
+              "brillo": 255
+            }
+          },
+          {
+            "at_ms": 5000,
+            "fade_ms": 0,
+            "mode": "colour",
+            "lamps": [
+              "L11"
+            ],
+            "color": {
+              "h": 224,
+              "s": 0.98,
+              "brillo": 255
+            }
+          },
+          {
+            "at_ms": 20000,
+            "fade_ms": 1000,
+            "mode": "colour",
+            "lamps": [
+              "L10",
+              "L12"
+            ],
+            "color": {
+              "h": 224,
+              "s": 0.98,
+              "brillo": 255
+            }
+          },
+          {
+            "at_ms": 28000,
+            "fade_ms": 0,
+            "mode": "colour",
+            "lamps": [
+              "L9",
+              "L13"
+            ],
+            "color": {
+              "h": 224,
+              "s": 0.98,
+              "brillo": 255
+            }
+          },
+          {
+            "at_ms": 36000,
+            "fade_ms": 0,
+            "mode": "colour",
+            "lamps": [
+              "L18",
+              "L14"
+            ],
+            "color": {
+              "h": 224,
+              "s": 0.98,
+              "brillo": 255
+            }
+          },
+          {
+            "at_ms": 66300,
+            "fade_ms": 0,
+            "mode": "colour",
+            "lamps": [
+              "L15",
+              "L16",
+              "L17"
+            ],
+            "color": {
+              "h": 224,
+              "s": 0.98,
+              "brillo": 255
+            }
+          },
+          {
+            "at_ms": 128000,
+            "fade_ms": 900,
+            "mode": "colour",
+            "lamps": [
+              "L16",
+              "L18",
+              "L10",
+              "L12",
+              "L14"
+            ],
+            "color": {
+              "h": 214,
+              "s": 0.95,
+              "brillo_inicio": 200,
+              "brillo": 110
+            }
+          },
+          {
+            "at_ms": 128000,
+            "fade_ms": 900,
+            "mode": "white",
+            "lamps": [
+              "L17",
+              "L9",
+              "L11",
+              "L13",
+              "L15"
+            ],
+            "color": {
+              "h": 205,
+              "s": 0.08,
+              "temp": 235,
+              "brillo_inicio": 200,
+              "brillo": 110
+            }
+          },
+          {
+            "at_ms": 200000,
+            "fade_ms": 0,
+            "mode": "colour",
+            "lamps": [
+              "L9",
+              "L10",
+              "L11",
+              "L12",
+              "L13",
+              "L14",
+              "L15",
+              "L16"
+            ],
+            "color": {
+              "h": 191,
+              "s": 0.99,
+              "brillo": 255
+            }
+          },
+          {
+            "at_ms": 200000,
+            "fade_ms": 0,
+            "mode": "white",
+            "lamps": [
+              "L17",
+              "L18"
+            ],
+            "color": {
+              "h": 35,
+              "s": 0.32,
+              "temp": 4,
+              "brillo": 255
+            }
+          },
+          {
+            "at_ms": 274000,
+            "fade_ms": 0,
+            "mode": "off",
+            "lamps": [
+              "L9",
+              "L10",
+              "L11",
+              "L12",
+              "L13",
+              "L15",
+              "L19",
+              "L20"
+            ],
+            "color": {
+              "h": 191,
+              "s": 0.99,
+              "brillo": 0
+            }
+          },
+          {
+            "at_ms": 274000,
+            "fade_ms": 10000,
+            "mode": "colour",
+            "lamps": [
+              "L14",
+              "L16"
+            ],
+            "color": {
+              "h": 7,
+              "s": 0.98,
+              "brillo_inicio": 255,
+              "brillo": 0
+            }
+          },
+          {
+            "at_ms": 274000,
+            "fade_ms": 0,
+            "mode": "colour",
+            "lamps": [
+              "L8"
+            ],
+            "color": {
+              "h": 7,
+              "s": 0.98,
+              "brillo": 255
+            }
+          },
+          {
+            "at_ms": 274000,
+            "fade_ms": 0,
+            "mode": "white",
+            "lamps": [
+              "L17",
+              "L18"
+            ],
+            "color": {
+              "h": 35,
+              "s": 0.32,
+              "temp": 4,
+              "brillo": 255
+            }
+          },
+          {
+            "at_ms": 284000,
+            "fade_ms": 10000,
+            "mode": "white",
+            "lamps": [
+              "L17",
+              "L18"
+            ],
+            "color": {
+              "h": 35,
+              "s": 0.32,
+              "temp": 4,
+              "brillo_inicio": 255,
+              "brillo": 0
+            }
+          },
+          {
+            "at_ms": 294000,
+            "fade_ms": 10000,
+            "mode": "colour",
+            "lamps": [
+              "L8"
+            ],
+            "color": {
+              "h": 7,
+              "s": 0.98,
+              "brillo_inicio": 255,
+              "brillo": 0
+            }
+          },
+          {
+            "at_ms": 304000,
+            "fade_ms": 0,
+            "mode": "off",
+            "lamps": [
+              "L8",
+              "L9",
+              "L10",
+              "L11",
+              "L12",
+              "L13",
+              "L14",
+              "L15",
+              "L16",
+              "L17",
+              "L18",
+              "L19",
+              "L20"
+            ],
+            "color": {
+              "h": 7,
+              "s": 0.98,
+              "brillo": 0
+            }
+          }
+        ],
+        "storm_warning": {
+          "start_ms": 0,
+          "opening_end_ms": 1,
+          "end_ms": 5000,
+          "frame_ms": 80,
+          "entry_ms": 250,
+          "settle_ms": 600,
+          "lamp": "L11",
+          "opening": {
+            "h": 224,
+            "s": 0.98,
+            "brillo": 255
+          },
+          "base": {
+            "h": 224,
+            "s": 0.98,
+            "brillo": 255
+          },
+          "gust": {
+            "h": 198,
+            "s": 1.0,
+            "brillo": 65
+          }
+        },
+        "storm_layers": [
+          {
+            "start_ms": 20000,
+            "end_ms": 128000,
+            "frame_ms": 80,
+            "entry_ms": 650,
+            "settle_ms": 1400,
+            "strength": 1.3,
+            "speed": 1.2,
+            "lamps": [
+              "L9",
+              "L10",
+              "L11",
+              "L12",
+              "L13",
+              "L14",
+              "L15",
+              "L16",
+              "L17",
+              "L18"
+            ],
+            "lamp_start_ms": {
+              "L9": 28000,
+              "L10": 21000,
+              "L11": 20000,
+              "L12": 21000,
+              "L13": 28000,
+              "L18": 36000,
+              "L14": 36000,
+              "L15": 66300,
+              "L16": 66300,
+              "L17": 66300
+            },
+            "phase_offsets": {
+              "L9": 0.4,
+              "L10": 0.16,
+              "L11": 0.0,
+              "L12": 0.32,
+              "L13": 0.24,
+              "L18": 0.08,
+              "L14": 0.3,
+              "L15": 0.46,
+              "L16": 0.22,
+              "L17": 0.14
+            },
+            "base": {
+              "h": 224,
+              "s": 0.98,
+              "brillo": 255
+            },
+            "gust": {
+              "h": 198,
+              "s": 1.0,
+              "brillo": 40
+            }
+          },
+          {
+            "start_ms": 76000,
+            "end_ms": 128000,
+            "frame_ms": 70,
+            "entry_ms": 8000,
+            "settle_ms": 1400,
+            "strength": 1.65,
+            "speed": 1.6,
+            "lamps": [
+              "L9",
+              "L10",
+              "L11",
+              "L12",
+              "L13",
+              "L14",
+              "L15",
+              "L16",
+              "L17",
+              "L18"
+            ],
+            "base": {
+              "h": 224,
+              "s": 0.98,
+              "brillo": 255
+            },
+            "gust": {
+              "h": 192,
+              "s": 1.0,
+              "brillo": 18
+            }
+          }
+        ],
+        "lightning_events": [
+          {
+            "start_ms": 27300,
+            "duration_ms": 4300,
+            "mode": "colour",
+            "temp": 235,
+            "h": 210,
+            "s": 0.82,
+            "lamps": [
+              "L9",
+              "L10",
+              "L11",
+              "L12",
+              "L13"
+            ],
+            "pattern": [
+              [
+                0,
+                200
+              ],
+              [
+                180,
+                0
+              ],
+              [
+                380,
+                245
+              ],
+              [
+                620,
+                15
+              ],
+              [
+                700,
+                255
+              ],
+              [
+                1220,
+                0
+              ],
+              [
+                1440,
+                255
+              ],
+              [
+                1740,
+                0
+              ],
+              [
+                2050,
+                235
+              ],
+              [
+                2400,
+                0
+              ],
+              [
+                2850,
+                220
+              ],
+              [
+                3300,
+                0
+              ],
+              [
+                3650,
+                190
+              ],
+              [
+                4050,
+                0
+              ],
+              [
+                4300,
+                0
+              ]
+            ]
+          },
+          {
+            "start_ms": 35300,
+            "duration_ms": 3000,
+            "mode": "colour",
+            "temp": 235,
+            "h": 212,
+            "s": 0.8,
+            "lamps": [
+              "L9",
+              "L10",
+              "L11",
+              "L12",
+              "L13",
+              "L14",
+              "L18"
+            ],
+            "pattern": [
+              [
+                0,
+                145
+              ],
+              [
+                220,
+                25
+              ],
+              [
+                450,
+                190
+              ],
+              [
+                650,
+                30
+              ],
+              [
+                700,
+                225
+              ],
+              [
+                1120,
+                35
+              ],
+              [
+                1450,
+                205
+              ],
+              [
+                1800,
+                30
+              ],
+              [
+                2250,
+                180
+              ],
+              [
+                2700,
+                40
+              ],
+              [
+                3000,
+                0
+              ]
+            ]
+          },
+          {
+            "start_ms": 50500,
+            "duration_ms": 2000,
+            "mode": "colour",
+            "h": 205,
+            "s": 0.48,
+            "lamps": [
+              "L9",
+              "L10",
+              "L11",
+              "L12",
+              "L13",
+              "L14",
+              "L18"
+            ],
+            "pattern": [
+              [
+                0,
+                125
+              ],
+              [
+                260,
+                80
+              ],
+              [
+                480,
+                170
+              ],
+              [
+                650,
+                105
+              ],
+              [
+                700,
+                205
+              ],
+              [
+                1050,
+                115
+              ],
+              [
+                1380,
+                180
+              ],
+              [
+                1700,
+                100
+              ],
+              [
+                2000,
+                120
+              ]
+            ]
+          },
+          {
+            "start_ms": 63300,
+            "duration_ms": 3000,
+            "mode": "colour",
+            "temp": 235,
+            "h": 210,
+            "s": 0.82,
+            "lamps": [
+              "L9",
+              "L10",
+              "L11",
+              "L12",
+              "L13",
+              "L14",
+              "L15",
+              "L16",
+              "L17",
+              "L18"
+            ],
+            "pattern": [
+              [
+                0,
+                145
+              ],
+              [
+                220,
+                25
+              ],
+              [
+                450,
+                190
+              ],
+              [
+                650,
+                30
+              ],
+              [
+                700,
+                225
+              ],
+              [
+                1120,
+                35
+              ],
+              [
+                1450,
+                205
+              ],
+              [
+                1800,
+                30
+              ],
+              [
+                2250,
+                180
+              ],
+              [
+                2700,
+                40
+              ],
+              [
+                3000,
+                0
+              ]
+            ]
+          },
+          {
+            "start_ms": 72200,
+            "duration_ms": 2400,
+            "mode": "colour",
+            "h": 211,
+            "s": 0.84,
+            "lamps": [
+              "L9",
+              "L10",
+              "L11",
+              "L12",
+              "L13",
+              "L14",
+              "L15",
+              "L16",
+              "L17",
+              "L18"
+            ],
+            "pattern": [
+              [
+                0,
+                155
+              ],
+              [
+                210,
+                35
+              ],
+              [
+                430,
+                215
+              ],
+              [
+                640,
+                45
+              ],
+              [
+                700,
+                235
+              ],
+              [
+                1080,
+                50
+              ],
+              [
+                1370,
+                220
+              ],
+              [
+                1710,
+                55
+              ],
+              [
+                2050,
+                195
+              ],
+              [
+                2400,
+                70
+              ]
+            ]
+          },
+          {
+            "start_ms": 75300,
+            "duration_ms": 4000,
+            "mode": "colour",
+            "h": 208,
+            "s": 0.88,
+            "lamps": [
+              "L9",
+              "L10",
+              "L11",
+              "L12",
+              "L13",
+              "L14",
+              "L15",
+              "L16",
+              "L17",
+              "L18"
+            ],
+            "pattern": [
+              [
+                0,
+                185
+              ],
+              [
+                180,
+                20
+              ],
+              [
+                390,
+                245
+              ],
+              [
+                620,
+                30
+              ],
+              [
+                700,
+                255
+              ],
+              [
+                1150,
+                25
+              ],
+              [
+                1390,
+                250
+              ],
+              [
+                1740,
+                35
+              ],
+              [
+                2050,
+                240
+              ],
+              [
+                2440,
+                45
+              ],
+              [
+                2800,
+                225
+              ],
+              [
+                3220,
+                55
+              ],
+              [
+                3600,
+                205
+              ],
+              [
+                4000,
+                70
+              ]
+            ]
+          },
+          {
+            "start_ms": 123300,
+            "duration_ms": 3000,
+            "mode": "colour",
+            "h": 210,
+            "s": 0.86,
+            "lamps": [
+              "L16",
+              "L18",
+              "L10",
+              "L12",
+              "L14"
+            ],
+            "pattern": [
+              [
+                0,
+                160
+              ],
+              [
+                210,
+                30
+              ],
+              [
+                450,
+                225
+              ],
+              [
+                650,
+                40
+              ],
+              [
+                700,
+                245
+              ],
+              [
+                1100,
+                40
+              ],
+              [
+                1450,
+                220
+              ],
+              [
+                1800,
+                50
+              ],
+              [
+                2250,
+                200
+              ],
+              [
+                2700,
+                65
+              ],
+              [
+                3000,
+                90
+              ]
+            ]
+          },
+          {
+            "start_ms": 153300,
+            "duration_ms": 4300,
+            "mode": "colour",
+            "h": 208,
+            "s": 0.84,
+            "lamps": [
+              "L9",
+              "L10",
+              "L11",
+              "L12",
+              "L13",
+              "L14",
+              "L15",
+              "L16",
+              "L17",
+              "L18"
+            ],
+            "pattern": [
+              [
+                0,
+                190
+              ],
+              [
+                180,
+                20
+              ],
+              [
+                390,
+                245
+              ],
+              [
+                620,
+                25
+              ],
+              [
+                700,
+                255
+              ],
+              [
+                1180,
+                20
+              ],
+              [
+                1450,
+                255
+              ],
+              [
+                1820,
+                30
+              ],
+              [
+                2150,
+                240
+              ],
+              [
+                2540,
+                35
+              ],
+              [
+                2950,
+                225
+              ],
+              [
+                3380,
+                45
+              ],
+              [
+                3780,
+                205
+              ],
+              [
+                4300,
+                70
+              ]
+            ]
+          }
+        ],
+        "alternating_pulses": {
+          "start_ms": 84000,
+          "end_ms": 106000,
+          "pulse_ms": 220,
+          "peaks_ms": [
+            84030,
+            84320,
+            84610,
+            84880,
+            85200,
+            85470,
+            85760,
+            86020,
+            86320,
+            86910,
+            87180,
+            87450,
+            87850,
+            88070,
+            88340,
+            88650,
+            88940,
+            89220,
+            89510,
+            89800,
+            90170,
+            90350,
+            90700,
+            90940,
+            91140,
+            91630,
+            91880,
+            92140,
+            92800,
+            93190,
+            93830,
+            94080,
+            94500,
+            95000,
+            95530,
+            96130,
+            96780,
+            97260,
+            97450,
+            97670,
+            97960,
+            98430,
+            98940,
+            99590,
+            99870,
+            100140,
+            100560,
+            100870,
+            101470,
+            101940,
+            102510,
+            102930,
+            103410,
+            103720,
+            104080,
+            104780,
+            104980,
+            105470
+          ],
+          "groups": [
+            [
+              "L9",
+              "L10",
+              "L11",
+              "L12",
+              "L13",
+              "L14",
+              "L15",
+              "L16",
+              "L17",
+              "L18"
+            ]
+          ],
+          "active_color": {
+            "h": 208,
+            "s": 0.94
+          },
+          "rest_color": {
+            "h": 224,
+            "s": 0.98
+          },
+          "peak_brightness": 255,
+          "base_brightness": 190,
+          "other_brightness": 45
+        },
+        "blue_impacts": {
+          "start_ms": 106000,
+          "end_ms": 128000,
+          "pulse_ms": 240,
+          "peaks_ms": [
+            106050,
+            106500,
+            107010,
+            107520,
+            108020,
+            108520,
+            109020,
+            109520,
+            110020,
+            110520,
+            111020,
+            111520,
+            112020,
+            112520,
+            113020,
+            113520,
+            114020,
+            114520,
+            115020,
+            115520,
+            116020,
+            116520,
+            117020,
+            117520,
+            118020,
+            118520,
+            119020,
+            119520,
+            120020,
+            120520,
+            121080,
+            121510,
+            122020,
+            122430,
+            122810,
+            123060,
+            123320,
+            123540,
+            123780,
+            124080,
+            124280,
+            124810,
+            125320,
+            125780,
+            126260,
+            126750,
+            127090,
+            127530,
+            127770
+          ],
+          "groups": [
+            [
+              "L9",
+              "L10",
+              "L11",
+              "L12",
+              "L13",
+              "L14",
+              "L15",
+              "L16",
+              "L17",
+              "L18"
+            ]
+          ],
+          "palette": [
+            {
+              "h": 190,
+              "s": 0.96
+            },
+            {
+              "h": 202,
+              "s": 0.98
+            },
+            {
+              "h": 212,
+              "s": 0.96
+            },
+            {
+              "h": 224,
+              "s": 1.0
+            },
+            {
+              "h": 236,
+              "s": 1.0
+            }
+          ],
+          "peak_brightness": 255,
+          "floor_brightness": 175
+        },
+        "mixed_impacts": {
+          "start_ms": 128000,
+          "end_ms": 154000,
+          "pulse_ms": 420,
+          "hold_base": true,
+          "peaks_ms": [
+            128110,
+            128500,
+            129000,
+            129510,
+            130020,
+            130270,
+            130520,
+            131020,
+            131520,
+            132020,
+            132520,
+            133020,
+            133520,
+            134020,
+            134520,
+            135020,
+            135520,
+            136020,
+            136520,
+            137020,
+            137520,
+            138020,
+            138510,
+            139720,
+            140070,
+            142140,
+            142610,
+            143100,
+            143570,
+            144050,
+            144550,
+            145050,
+            145650,
+            145990,
+            146580,
+            147030,
+            147500,
+            148080,
+            148570,
+            149050,
+            150020,
+            150800
+          ],
+          "groups": [
+            {
+              "lamps": [
+                "L16",
+                "L18",
+                "L10",
+                "L12",
+                "L14"
+              ],
+              "mode": "colour",
+              "h": 214,
+              "s": 0.96,
+              "base_brightness": 110,
+              "peak_brightness": 255,
+              "secondary_brightness": 190
+            },
+            {
+              "lamps": [
+                "L17",
+                "L9",
+                "L11",
+                "L13",
+                "L15"
+              ],
+              "mode": "white",
+              "h": 205,
+              "s": 0.08,
+              "temp": 235,
+              "base_brightness": 110,
+              "peak_brightness": 255,
+              "secondary_brightness": 190
+            }
+          ]
+        },
+        "accent_windows": [
+          {
+            "start_ms": 154000,
+            "end_ms": 162000,
+            "pulse_ms": 480,
+            "hold_base": true,
+            "peaks_ms": [
+              154800,
+              155700,
+              156550,
+              158000,
+              160000,
+              161000
+            ],
+            "groups": [
+              {
+                "lamps": [
+                  "L16",
+                  "L18",
+                  "L10",
+                  "L12",
+                  "L14"
+                ],
+                "mode": "colour",
+                "h": 214,
+                "s": 0.96,
+                "base_brightness": 150,
+                "peak_brightness": 255,
+                "secondary_brightness": 30
+              },
+              {
+                "lamps": [
+                  "L17",
+                  "L9",
+                  "L11",
+                  "L13",
+                  "L15"
+                ],
+                "mode": "white",
+                "h": 205,
+                "s": 0.08,
+                "temp": 235,
+                "base_brightness": 150,
+                "peak_brightness": 255,
+                "secondary_brightness": 30
+              }
+            ]
+          },
+          {
+            "start_ms": 162000,
+            "end_ms": 200000,
+            "pulse_ms": 450,
+            "hold_base": true,
+            "peaks_ms": [
+              162000,
+              164500,
+              165000,
+              165500,
+              166000,
+              166500,
+              167000,
+              170000,
+              171000,
+              171500,
+              174000,
+              174500,
+              175000,
+              175500,
+              176000,
+              178000,
+              178500,
+              179000,
+              179500,
+              180000,
+              180500,
+              181000,
+              181500,
+              182000,
+              182500,
+              183000,
+              183500,
+              184000,
+              189600,
+              194000
+            ],
+            "groups": [
+              {
+                "lamps": [
+                  "L16",
+                  "L18",
+                  "L10",
+                  "L12",
+                  "L14"
+                ],
+                "mode": "colour",
+                "h": 214,
+                "s": 0.96,
+                "base_brightness": 170,
+                "peak_brightness": 255,
+                "secondary_brightness": 25
+              },
+              {
+                "lamps": [
+                  "L17",
+                  "L9",
+                  "L11",
+                  "L13",
+                  "L15"
+                ],
+                "mode": "white",
+                "h": 205,
+                "s": 0.08,
+                "temp": 235,
+                "base_brightness": 170,
+                "peak_brightness": 255,
+                "secondary_brightness": 25
+              }
+            ]
+          },
+          {
+            "start_ms": 200000,
+            "end_ms": 246000,
+            "pulse_ms": 900,
+            "hold_base": true,
+            "peaks_ms": [
+              202000,
+              203500,
+              205000,
+              207000,
+              209500,
+              218050,
+              234000,
+              235850,
+              237850,
+              239250,
+              240850,
+              242850,
+              245850
+            ],
+            "groups": [
+              {
+                "lamps": [
+                  "L9",
+                  "L10",
+                  "L11",
+                  "L12",
+                  "L13",
+                  "L14",
+                  "L15",
+                  "L16"
+                ],
+                "mode": "colour",
+                "h": 191,
+                "s": 0.99,
+                "base_brightness": 255,
+                "peak_brightness": 205,
+                "secondary_brightness": 235
+              },
+              {
+                "lamps": [
+                  "L17",
+                  "L18"
+                ],
+                "mode": "white",
+                "h": 35,
+                "s": 0.32,
+                "temp": 4,
+                "base_brightness": 255,
+                "peak_brightness": 205,
+                "secondary_brightness": 235
+              }
+            ]
+          },
+          {
+            "start_ms": 246000,
+            "end_ms": 274000,
+            "pulse_ms": 450,
+            "hold_base": true,
+            "peaks_ms": [
+              246000,
+              246850,
+              247350,
+              247850,
+              248350,
+              248850,
+              249350,
+              249850,
+              250850,
+              251350,
+              251850,
+              252350,
+              252850,
+              253350,
+              253850,
+              254350,
+              254850,
+              255350,
+              255850,
+              256350,
+              265850,
+              266850,
+              267350,
+              267850,
+              268350,
+              268850,
+              269350,
+              270350,
+              270850,
+              271350,
+              271850,
+              272350,
+              272850,
+              273350,
+              273850
+            ],
+            "groups": [
+              {
+                "lamps": [
+                  "L9",
+                  "L10",
+                  "L11",
+                  "L12",
+                  "L13",
+                  "L14",
+                  "L15",
+                  "L16"
+                ],
+                "mode": "colour",
+                "h": 191,
+                "s": 0.99,
+                "base_brightness": 180,
+                "peak_brightness": 255,
+                "secondary_brightness": 20
+              },
+              {
+                "lamps": [
+                  "L17",
+                  "L18"
+                ],
+                "mode": "white",
+                "h": 35,
+                "s": 0.32,
+                "temp": 4,
+                "base_brightness": 180,
+                "peak_brightness": 255,
+                "secondary_brightness": 20
+              }
+            ]
+          },
+          {
+            "start_ms": 274000,
+            "end_ms": 276200,
+            "pulse_ms": 220,
+            "hold_base": false,
+            "peaks_ms": [
+              274000,
+              274250,
+              274550,
+              274950,
+              275420,
+              275900
+            ],
+            "groups": [
+              {
+                "lamps": [
+                  "L14",
+                  "L16",
+                  "L8"
+                ],
+                "mode": "colour",
+                "h": 7,
+                "s": 0.98,
+                "base_brightness": 255,
+                "peak_brightness": 255,
+                "secondary_brightness": 20
+              },
+              {
+                "lamps": [
+                  "L17",
+                  "L18"
+                ],
+                "mode": "white",
+                "h": 35,
+                "s": 0.32,
+                "temp": 4,
+                "base_brightness": 255,
+                "peak_brightness": 255,
+                "secondary_brightness": 20
+              }
+            ]
+          }
+        ]
+      },
+      "from_bank": "10C-M1-Final",
+      "bank_description": "Escena final sincronizada con Cuadro10.wav. Desde 02:34 aparecen impulsos eléctricos y tormenta creciente; en 03:20 L9-L16 quedan en cian y L17-L18 cálidas con pulsos moderados. La tormenta regresa en 04:06 y el coletazo de 04:34 inicia tres fades secuenciales que concluyen en 05:04.",
+      "updated_at": "2026-11-10T20:10:00"
     }
   }
 }

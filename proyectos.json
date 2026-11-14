@@ -48,7 +48,7 @@
       "version": 2,
       "nombre": "LABERINTOS_2026",
       "created_at": "2026-06-17T18:08:06",
-      "updated_at": "2026-11-07T10:56:24",
+      "updated_at": "2026-11-10T18:51:21",
       "modo_reproduccion": "manual",
       "notas": "",
       "escenas": [
@@ -68,7 +68,8 @@
         "6C-M1-Colapso_de_Vicente",
         "7C-M1-Cenando_pez",
         "8C-M1-Barca_y_muerte_Vicente",
-        "9C-M1-Vicente_y_las_lilas"
+        "9C-M1-Vicente_y_las_lilas",
+        "10C-M1-Final"
       ]
     }
   },

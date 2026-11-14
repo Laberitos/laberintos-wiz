@@ -3443,7 +3443,10 @@ MIDI_ACTION_LABELS = {
     "trigger_ghost_breath": "Disparador - Respiracion fantasma",
     "trigger_curtain_close": "Disparador - Cierre de telon",
     "trigger_northern_glow": "Disparador - Aurora lateral",
-    "trigger_flower_sink_all": "Disparador - Flores al mar (sin L8)",
+    "trigger_flower_sink_all": "Lilas al mar 1 - Lila",
+    "trigger_flower_sink_all_2": "Lilas al mar 2 - Fucsia",
+    "trigger_flower_sink_all_3": "Lilas al mar 3 - Carmesi",
+    "trigger_flower_sink_all_4": "Lilas al mar 4 - Rojo",
     "trigger_scene_crescendo": "Disparador escena - Crescendo",
     "trigger_scene_echo": "Disparador escena - Eco de color",
     "trigger_scene_water_echo": "Disparador escena - Eco de agua",
@@ -3492,6 +3495,9 @@ MIDI_ACTION_DEFAULT_NOTES = {
     "trigger_curtain_close": 22,
     "trigger_northern_glow": 23,
     "trigger_flower_sink_all": None,
+    "trigger_flower_sink_all_2": None,
+    "trigger_flower_sink_all_3": None,
+    "trigger_flower_sink_all_4": None,
     "trigger_scene_crescendo": 25,
     "trigger_scene_echo": 26,
     "trigger_scene_wave": 27,
@@ -3569,6 +3575,9 @@ MIDI_ACTION_DEFAULT_LED_COLORS = {
     "trigger_curtain_close": 5,
     "trigger_northern_glow": 37,
     "trigger_flower_sink_all": 53,
+    "trigger_flower_sink_all_2": 53,
+    "trigger_flower_sink_all_3": 47,
+    "trigger_flower_sink_all_4": 5,
     "trigger_scene_crescendo": 63,
     "trigger_scene_echo": 13,
     "trigger_scene_water_echo": 45,
@@ -6714,9 +6723,39 @@ espacio_midi_pulse_states = {}
 espacio_midi_fade_states = {}
 espacio_midi_group_states = {}
 espacio_midi_flower_states = {}
-ESPACIO_MIDI_FLOWER_DURATION_MS = 10000
-ESPACIO_MIDI_FLOWER_VIOLET = (313.0, 0.95, 255)
+ESPACIO_MIDI_FLOWER_DURATION_MS = 15000
+ESPACIO_MIDI_FLOWER_VIOLET = (320.0, 0.96, 255)
 ESPACIO_MIDI_FLOWER_BLUE = (224.0, 0.98, 255)
+ESPACIO_MIDI_FLOWER_MOMENTS = (
+    {
+        "action": "trigger_flower_sink_all",
+        "label": "Lila",
+        "from_color": (320.0, 0.96, 255),
+        "to_color": (224.0, 0.98, 255),
+        "duration_ms": 15000,
+    },
+    {
+        "action": "trigger_flower_sink_all_2",
+        "label": "Fucsia",
+        "from_color": (334.0, 0.98, 255),
+        "to_color": (228.0, 0.99, 205),
+        "duration_ms": 15000,
+    },
+    {
+        "action": "trigger_flower_sink_all_3",
+        "label": "Carmesi",
+        "from_color": (347.0, 0.99, 255),
+        "to_color": (234.0, 1.0, 145),
+        "duration_ms": 15000,
+    },
+    {
+        "action": "trigger_flower_sink_all_4",
+        "label": "Rojo",
+        "from_color": (0.0, 1.0, 255),
+        "to_color": (240.0, 1.0, 90),
+        "duration_ms": 15000,
+    },
+)
 
 
 def normalize_espacio_laberintos():
@@ -7546,21 +7585,30 @@ def active_scene_uses_realtime_timeline():
     )
 
 
-def active_scene_allows_flower_sink():
+def get_active_flower_sink_window():
     if not escena_en_ejecucion:
-        return True
+        return {}
     scene_data = active_scene_runtime.get("data")
     if not isinstance(scene_data, dict):
-        return True
+        return {}
     scripted = scene_data.get("scripted_scene") or {}
     if not isinstance(scripted, dict):
-        return True
+        return {}
     manual_window = scripted.get("manual_midi_window") or {}
     if (
         not isinstance(manual_window, dict)
         or manual_window.get("mode") != "flower_sink"
     ):
+        return {}
+    return manual_window
+
+
+def active_scene_allows_flower_sink():
+    manual_window = get_active_flower_sink_window()
+    if not manual_window:
         return True
+    scene_data = active_scene_runtime.get("data") or {}
+    scripted = scene_data.get("scripted_scene") or {}
     try:
         start_ms = int(manual_window.get("start_ms", 0))
         end_ms = int(manual_window.get("end_ms", scripted.get("duration_ms", 0)))
@@ -7570,36 +7618,93 @@ def active_scene_allows_flower_sink():
     return start_ms <= elapsed_ms < end_ms
 
 
-def start_espacio_midi_flower_sink(note, ip, duration_ms=ESPACIO_MIDI_FLOWER_DURATION_MS):
+def flower_color_tuple(value, fallback):
+    if isinstance(value, dict):
+        return (
+            float(value.get("h", fallback[0])) % 360,
+            max(0.0, min(1.0, float(value.get("s", fallback[1])))),
+            safe_brightness(value.get("brillo", fallback[2])),
+        )
+    if isinstance(value, (list, tuple)) and len(value) >= 3:
+        return (
+            float(value[0]) % 360,
+            max(0.0, min(1.0, float(value[1]))),
+            safe_brightness(value[2]),
+        )
+    return fallback
+
+
+def get_espacio_midi_flower_moment(stage):
+    stage_index = max(0, min(len(ESPACIO_MIDI_FLOWER_MOMENTS) - 1, int(stage) - 1))
+    moment = dict(ESPACIO_MIDI_FLOWER_MOMENTS[stage_index])
+    manual_window = get_active_flower_sink_window()
+    configured_moments = manual_window.get("moments") or []
+    if stage_index < len(configured_moments) and isinstance(
+        configured_moments[stage_index],
+        dict,
+    ):
+        configured = configured_moments[stage_index]
+        moment["action"] = str(configured.get("action", moment["action"]))
+        moment["label"] = str(configured.get("label", moment["label"]))
+        moment["duration_ms"] = max(
+            1000,
+            int(configured.get("duration_ms", moment["duration_ms"])),
+        )
+        moment["from_color"] = flower_color_tuple(
+            configured.get("from_color"),
+            moment["from_color"],
+        )
+        moment["to_color"] = flower_color_tuple(
+            configured.get("to_color"),
+            moment["to_color"],
+        )
+    return moment
+
+
+def start_espacio_midi_flower_sink(
+    note,
+    ip,
+    duration_ms=ESPACIO_MIDI_FLOWER_DURATION_MS,
+    from_color=None,
+    to_color=None,
+):
     if ip not in panels:
         return False
     if not active_scene_allows_flower_sink():
         espacio_status_var.set(
-            "Flor al mar esta disponible en esta escena entre 03:30 y 05:13."
+            "Flor al mar esta disponible en esta escena entre 03:30 y 05:12."
         )
         return False
     duration_ms = max(1000, int(duration_ms))
+    from_color = flower_color_tuple(
+        from_color,
+        ESPACIO_MIDI_FLOWER_VIOLET,
+    )
+    to_color = flower_color_tuple(
+        to_color,
+        ESPACIO_MIDI_FLOWER_BLUE,
+    )
     token = str(uuid.uuid4())
     espacio_midi_flower_states[ip] = {
         "token": token,
         "started_at": time.monotonic(),
         "duration_ms": duration_ms,
-        "from_color": ESPACIO_MIDI_FLOWER_VIOLET,
-        "to_color": ESPACIO_MIDI_FLOWER_BLUE,
+        "from_color": from_color,
+        "to_color": to_color,
     }
     if note is not None:
         midi_led(int(note), 63)
 
     violet_step = {
         "mode": "colour",
-        "h": ESPACIO_MIDI_FLOWER_VIOLET[0],
-        "s": ESPACIO_MIDI_FLOWER_VIOLET[1],
+        "h": from_color[0],
+        "s": from_color[1],
         "temp": 4000,
     }
     apply_espacio_midi_flower_state(
         ip,
         violet_step,
-        ESPACIO_MIDI_FLOWER_VIOLET[2],
+        from_color[2],
     )
 
     def fallback_tick():
@@ -7622,12 +7727,16 @@ def start_espacio_midi_flower_sink(note, ip, duration_ms=ESPACIO_MIDI_FLOWER_DUR
     return True
 
 
-def trigger_all_espacio_midi_flower_sink():
+def trigger_all_espacio_midi_flower_sink(stage=1):
     if not active_scene_allows_flower_sink():
         espacio_status_var.set(
-            "Flores al mar esta disponible en esta escena entre 03:30 y 05:13."
+            "Flores al mar esta disponible en esta escena entre 03:30 y 05:12."
         )
         return False
+    moment = get_espacio_midi_flower_moment(stage)
+    duration_ms = int(moment["duration_ms"])
+    from_color = moment["from_color"]
+    to_color = moment["to_color"]
     ips = []
     for ip in get_sequence_ordered_lamp_ips():
         lamp_id = str(get_lamp_id(ip)).strip().upper()
@@ -7643,9 +7752,15 @@ def trigger_all_espacio_midi_flower_sink():
         return False
 
     for ip in ips:
-        start_espacio_midi_flower_sink(None, ip)
+        start_espacio_midi_flower_sink(
+            None,
+            ip,
+            duration_ms=duration_ms,
+            from_color=from_color,
+            to_color=to_color,
+        )
 
-    action = "trigger_flower_sink_all"
+    action = moment["action"]
     note = get_midi_note(action)
     if note is not None:
         midi_led(note, 63)
@@ -7654,12 +7769,13 @@ def trigger_all_espacio_midi_flower_sink():
             midi_led(note, get_midi_led_color(action))
 
         root.after(
-            ESPACIO_MIDI_FLOWER_DURATION_MS + 120,
+            duration_ms + 120,
             restore_trigger_led,
         )
 
     espacio_status_var.set(
-        f"Flores al mar: {len(ips)} lamparas, excepto L8, regresan al azul en 10 segundos."
+        f"Lilas al mar {int(stage)} ({moment['label']}): {len(ips)} lamparas, "
+        f"excepto L8, regresan al azul en {duration_ms / 1000:g} segundos."
     )
     return True
 
@@ -10939,6 +11055,11 @@ def run_scripted_sunset_sequence_scene(
         if isinstance(scripted.get("simultaneous_strobe", {}), dict)
         else {}
     )
+    final_fire_config = (
+        scripted.get("final_fire", {})
+        if isinstance(scripted.get("final_fire", {}), dict)
+        else {}
+    )
     manual_midi_window_config = (
         scripted.get("manual_midi_window", {})
         if isinstance(scripted.get("manual_midi_window", {}), dict)
@@ -11676,6 +11797,36 @@ def run_scripted_sunset_sequence_scene(
             source_s,
             source_b,
         )
+    closing_transition_targets = {}
+    for lamp_id, raw_target in (
+        closing_transition_config.get("targets") or {}
+    ).items():
+        if not isinstance(raw_target, dict):
+            continue
+        normalized_lamp_id = str(lamp_id).strip().upper()
+        if not normalized_lamp_id.startswith("L"):
+            normalized_lamp_id = f"L{normalized_lamp_id}"
+        try:
+            target_h = float(
+                raw_target.get("h", closing_transition_target_h)
+            ) % 360
+            target_s = max(
+                0.0,
+                min(
+                    1.0,
+                    float(raw_target.get("s", closing_transition_target_s)),
+                ),
+            )
+            target_b = safe_brightness(
+                raw_target.get("brillo", closing_transition_target_b)
+            )
+        except (TypeError, ValueError):
+            continue
+        closing_transition_targets[normalized_lamp_id] = (
+            target_h,
+            target_s,
+            target_b,
+        )
 
     def realtime_closing_transition_state(ip, absolute_ms):
         if (
@@ -11701,11 +11852,19 @@ def run_scripted_sunset_sequence_scene(
         )
         eased = -(math.cos(math.pi * progress) - 1.0) / 2.0
         lamp_id = closing_transition_lamp_ids[ip]
-        source_h, source_s, source_b = closing_transition_sources.get(
+        target_h, target_s, target_b = closing_transition_targets.get(
             lamp_id,
             (
                 closing_transition_target_h,
                 closing_transition_target_s,
+                closing_transition_target_b,
+            ),
+        )
+        source_h, source_s, source_b = closing_transition_sources.get(
+            lamp_id,
+            (
+                target_h,
+                target_s,
                 255,
             ),
         )
@@ -11713,22 +11872,796 @@ def run_scripted_sunset_sequence_scene(
             "mode": "colour",
             "h": interpolate_hue(
                 source_h,
-                closing_transition_target_h,
+                target_h,
                 eased,
             ),
             "s": interpolate_value(
                 source_s,
-                closing_transition_target_s,
+                target_s,
                 eased,
             ),
             "temp": 4000,
         }
         brightness = interpolate_value(
             source_b,
-            closing_transition_target_b,
+            target_b,
             eased,
         )
         return transition_step, brightness
+
+    storm_warning_config = (
+        scripted.get("storm_warning", {})
+        if isinstance(scripted.get("storm_warning", {}), dict)
+        else {}
+    )
+    storm_warning_ip = get_scripted_lamp_ip(
+        storm_warning_config.get("lamp", "L11")
+    )
+    storm_warning_start_ms = int(
+        storm_warning_config.get("start_ms", duration_ms + 1)
+    )
+    storm_warning_end_ms = max(
+        storm_warning_start_ms + 1,
+        int(storm_warning_config.get("end_ms", duration_ms)),
+    )
+    storm_warning_opening_end_ms = max(
+        storm_warning_start_ms + 1,
+        min(
+            storm_warning_end_ms,
+            int(storm_warning_config.get("opening_end_ms", storm_warning_start_ms)),
+        ),
+    )
+    storm_warning_frame_ms = max(
+        40,
+        min(300, int(storm_warning_config.get("frame_ms", 80))),
+    )
+    storm_warning_entry_ms = max(
+        1,
+        int(storm_warning_config.get("entry_ms", 1400)),
+    )
+    storm_warning_settle_ms = max(
+        1,
+        int(storm_warning_config.get("settle_ms", 1400)),
+    )
+    storm_warning_base = storm_warning_config.get("base") or {}
+    storm_warning_base_h = float(storm_warning_base.get("h", 224)) % 360
+    storm_warning_base_s = max(
+        0.0,
+        min(1.0, float(storm_warning_base.get("s", 0.98))),
+    )
+    storm_warning_base_b = safe_brightness(
+        storm_warning_base.get("brillo", 255)
+    )
+    storm_warning_opening = storm_warning_config.get("opening") or {}
+    storm_warning_opening_h = float(
+        storm_warning_opening.get("h", storm_warning_base_h)
+    ) % 360
+    storm_warning_opening_s = max(
+        0.0,
+        min(1.0, float(storm_warning_opening.get("s", storm_warning_base_s))),
+    )
+    storm_warning_opening_b = safe_brightness(
+        storm_warning_opening.get("brillo", storm_warning_base_b)
+    )
+    storm_warning_gust = storm_warning_config.get("gust") or {}
+    storm_warning_gust_h = float(storm_warning_gust.get("h", 210)) % 360
+    storm_warning_gust_s = max(
+        0.0,
+        min(1.0, float(storm_warning_gust.get("s", 1.0))),
+    )
+    storm_warning_gust_b = safe_brightness(
+        storm_warning_gust.get("brillo", 120)
+    )
+
+    def realtime_storm_warning_state(ip, absolute_ms):
+        if (
+            not storm_warning_config
+            or ip != storm_warning_ip
+            or absolute_ms < storm_warning_start_ms
+            or absolute_ms >= storm_warning_end_ms
+        ):
+            return None
+
+        sampled_ms = storm_warning_start_ms + (
+            ((absolute_ms - storm_warning_start_ms)
+             // storm_warning_frame_ms)
+            * storm_warning_frame_ms
+        )
+        elapsed_ms = sampled_ms - storm_warning_start_ms
+        remaining_ms = storm_warning_end_ms - sampled_ms
+        elapsed_s = elapsed_ms / 1000.0
+        slow_gust = (math.sin((2 * math.pi * elapsed_s / 4.2) + 0.35) + 1) / 2
+        medium_gust = (math.sin((2 * math.pi * elapsed_s / 1.25) + 1.2) + 1) / 2
+        fine_gust = (math.sin((2 * math.pi * elapsed_s / 0.52) + 2.1) + 1) / 2
+        gust_strength = max(
+            0.0,
+            min(1.0, (0.52 * slow_gust) + (0.33 * medium_gust) + (0.15 * fine_gust)),
+        ) ** 1.3
+        if sampled_ms < storm_warning_opening_end_ms:
+            opening_progress = max(
+                0.0,
+                min(
+                    1.0,
+                    (sampled_ms - storm_warning_start_ms)
+                    / (storm_warning_opening_end_ms - storm_warning_start_ms),
+                ),
+            )
+            opening_eased = -(math.cos(math.pi * opening_progress) - 1.0) / 2.0
+            center_h = interpolate_hue(
+                storm_warning_opening_h,
+                storm_warning_base_h,
+                opening_eased,
+            )
+            center_s = interpolate_value(
+                storm_warning_opening_s,
+                storm_warning_base_s,
+                opening_eased,
+            )
+            center_b = interpolate_value(
+                storm_warning_opening_b,
+                storm_warning_base_b,
+                opening_eased,
+            )
+            entry = math.sin(math.pi * opening_progress) ** 0.7
+        else:
+            center_h = storm_warning_base_h
+            center_s = storm_warning_base_s
+            center_b = storm_warning_base_b
+            post_opening_ms = sampled_ms - storm_warning_opening_end_ms
+            entry_progress = max(
+                0.0,
+                min(1.0, post_opening_ms / storm_warning_entry_ms),
+            )
+            entry = -(math.cos(math.pi * entry_progress) - 1.0) / 2.0
+        settle = max(0.0, min(1.0, remaining_ms / storm_warning_settle_ms))
+        envelope = (
+            -(math.cos(math.pi * entry) - 1.0) / 2.0
+        ) * (
+            -(math.cos(math.pi * settle) - 1.0) / 2.0
+        )
+        amount = gust_strength * envelope
+        storm_step = {
+            "mode": "colour",
+            "h": interpolate_hue(
+                center_h,
+                storm_warning_gust_h,
+                amount,
+            ),
+            "s": interpolate_value(
+                center_s,
+                storm_warning_gust_s,
+                amount,
+            ),
+            "temp": 4000,
+        }
+        brightness = interpolate_value(
+            center_b,
+            storm_warning_gust_b,
+            amount,
+        )
+        return storm_step, brightness
+
+    storm_layers = []
+    for raw_layer in scripted.get("storm_layers") or []:
+        if not isinstance(raw_layer, dict):
+            continue
+        layer_ips = {}
+        for lamp_id in raw_layer.get("lamps") or []:
+            normalized_lamp_id = str(lamp_id).strip().upper()
+            if not normalized_lamp_id.startswith("L"):
+                normalized_lamp_id = f"L{normalized_lamp_id}"
+            ip = get_scripted_lamp_ip(normalized_lamp_id)
+            if ip and ip in target_ips:
+                layer_ips[ip] = normalized_lamp_id
+        if not layer_ips:
+            continue
+        layer_start_ms = int(raw_layer.get("start_ms", duration_ms + 1))
+        layer_end_ms = max(
+            layer_start_ms + 1,
+            int(raw_layer.get("end_ms", duration_ms)),
+        )
+        base = raw_layer.get("base") or {}
+        gust = raw_layer.get("gust") or {}
+        lamp_start_ms = {}
+        for lamp_id, value in (raw_layer.get("lamp_start_ms") or {}).items():
+            normalized_lamp_id = str(lamp_id).strip().upper()
+            if not normalized_lamp_id.startswith("L"):
+                normalized_lamp_id = f"L{normalized_lamp_id}"
+            try:
+                lamp_start_ms[normalized_lamp_id] = max(
+                    layer_start_ms,
+                    int(value),
+                )
+            except (TypeError, ValueError):
+                continue
+        phase_offsets = {}
+        for lamp_id, value in (raw_layer.get("phase_offsets") or {}).items():
+            normalized_lamp_id = str(lamp_id).strip().upper()
+            if not normalized_lamp_id.startswith("L"):
+                normalized_lamp_id = f"L{normalized_lamp_id}"
+            try:
+                phase_offsets[normalized_lamp_id] = float(value)
+            except (TypeError, ValueError):
+                continue
+        storm_layers.append({
+            "ips": layer_ips,
+            "start_ms": layer_start_ms,
+            "end_ms": layer_end_ms,
+            "frame_ms": max(40, min(300, int(raw_layer.get("frame_ms", 80)))),
+            "entry_ms": max(1, int(raw_layer.get("entry_ms", 700))),
+            "settle_ms": max(1, int(raw_layer.get("settle_ms", 1200))),
+            "strength": max(0.0, float(raw_layer.get("strength", 1.0))),
+            "speed": max(0.1, float(raw_layer.get("speed", 1.0))),
+            "base_h": float(base.get("h", 224)) % 360,
+            "base_s": max(0.0, min(1.0, float(base.get("s", 0.98)))),
+            "base_b": safe_brightness(base.get("brillo", 255)),
+            "gust_h": float(gust.get("h", 198)) % 360,
+            "gust_s": max(0.0, min(1.0, float(gust.get("s", 1.0)))),
+            "gust_b": safe_brightness(gust.get("brillo", 45)),
+            "lamp_start_ms": lamp_start_ms,
+            "phase_offsets": phase_offsets,
+        })
+
+    def realtime_storm_layer_state(ip, absolute_ms):
+        for layer in reversed(storm_layers):
+            lamp_id = layer["ips"].get(ip)
+            if lamp_id is None:
+                continue
+            lamp_start_ms = layer["lamp_start_ms"].get(
+                lamp_id,
+                layer["start_ms"],
+            )
+            if (
+                absolute_ms < lamp_start_ms
+                or absolute_ms >= layer["end_ms"]
+            ):
+                continue
+            sampled_ms = lamp_start_ms + (
+                ((absolute_ms - lamp_start_ms) // layer["frame_ms"])
+                * layer["frame_ms"]
+            )
+            elapsed_ms = sampled_ms - layer["start_ms"]
+            phase_offset = layer["phase_offsets"].get(lamp_id, 0.0)
+            elapsed_s = (
+                (elapsed_ms / 1000.0) + phase_offset
+            ) * layer["speed"]
+            slow_gust = (
+                math.sin((2 * math.pi * elapsed_s / 4.2) + 0.35) + 1
+            ) / 2
+            medium_gust = (
+                math.sin((2 * math.pi * elapsed_s / 1.25) + 1.2) + 1
+            ) / 2
+            fine_gust = (
+                math.sin((2 * math.pi * elapsed_s / 0.52) + 2.1) + 1
+            ) / 2
+            gust_strength = max(
+                0.0,
+                min(
+                    1.0,
+                    (0.52 * slow_gust)
+                    + (0.33 * medium_gust)
+                    + (0.15 * fine_gust),
+                ),
+            ) ** 1.3
+            entry_progress = max(
+                0.0,
+                min(1.0, (sampled_ms - lamp_start_ms) / layer["entry_ms"]),
+            )
+            remaining_ms = layer["end_ms"] - sampled_ms
+            settle_progress = max(
+                0.0,
+                min(1.0, remaining_ms / layer["settle_ms"]),
+            )
+            entry = -(math.cos(math.pi * entry_progress) - 1.0) / 2.0
+            settle = -(math.cos(math.pi * settle_progress) - 1.0) / 2.0
+            amount = max(
+                0.0,
+                min(
+                    1.0,
+                    gust_strength * entry * settle * layer["strength"],
+                ),
+            )
+            storm_step = {
+                "mode": "colour",
+                "h": interpolate_hue(
+                    layer["base_h"],
+                    layer["gust_h"],
+                    amount,
+                ),
+                "s": interpolate_value(
+                    layer["base_s"],
+                    layer["gust_s"],
+                    amount,
+                ),
+                "temp": 4000,
+            }
+            brightness = interpolate_value(
+                layer["base_b"],
+                layer["gust_b"],
+                amount,
+            )
+            return storm_step, brightness
+        return None
+
+    lightning_events = []
+    for raw_event in scripted.get("lightning_events") or []:
+        if not isinstance(raw_event, dict):
+            continue
+        event_ips = []
+        for lamp_id in raw_event.get("lamps") or []:
+            ip = get_scripted_lamp_ip(lamp_id)
+            if ip and ip in target_ips and ip not in event_ips:
+                event_ips.append(ip)
+        if not event_ips:
+            continue
+        event_start_ms = int(raw_event.get("start_ms", duration_ms + 1))
+        event_duration_ms = max(1, int(raw_event.get("duration_ms", 3000)))
+        pattern = []
+        for raw_frame in raw_event.get("pattern") or []:
+            if not isinstance(raw_frame, (list, tuple)) or len(raw_frame) < 2:
+                continue
+            try:
+                pattern.append((
+                    max(0, int(raw_frame[0])),
+                    safe_brightness(raw_frame[1]),
+                ))
+            except (TypeError, ValueError):
+                continue
+        if not pattern:
+            pattern = [(0, 255), (260, 0), (430, 255), (900, 0)]
+        pattern.sort(key=lambda frame: frame[0])
+        mode = str(raw_event.get("mode", "white")).strip().lower()
+        if mode not in ("white", "colour"):
+            mode = "white"
+        lightning_events.append({
+            "ips": set(event_ips),
+            "start_ms": event_start_ms,
+            "end_ms": event_start_ms + event_duration_ms,
+            "pattern": pattern,
+            "step": {
+                "mode": mode,
+                "h": float(raw_event.get("h", 205)) % 360,
+                "s": max(0.0, min(1.0, float(raw_event.get("s", 0.08)))),
+                "temp": max(0, min(255, int(raw_event.get("temp", 235)))),
+            },
+        })
+
+    def realtime_lightning_state(ip, absolute_ms):
+        for event in lightning_events:
+            if (
+                ip not in event["ips"]
+                or absolute_ms < event["start_ms"]
+                or absolute_ms >= event["end_ms"]
+            ):
+                continue
+            local_ms = absolute_ms - event["start_ms"]
+            brightness = event["pattern"][0][1]
+            for frame_ms, frame_brightness in event["pattern"]:
+                if frame_ms > local_ms:
+                    break
+                brightness = frame_brightness
+            return event["step"], brightness
+        return None
+
+    alternating_pulses_config = (
+        scripted.get("alternating_pulses", {})
+        if isinstance(scripted.get("alternating_pulses", {}), dict)
+        else {}
+    )
+    alternating_pulse_groups = []
+    alternating_pulse_ip_group = {}
+    for raw_group in alternating_pulses_config.get("groups") or []:
+        group_index = len(alternating_pulse_groups)
+        group_ips = []
+        for lamp_id in raw_group or []:
+            ip = get_scripted_lamp_ip(lamp_id)
+            if ip and ip in target_ips and ip not in group_ips:
+                group_ips.append(ip)
+                alternating_pulse_ip_group[ip] = group_index
+        if group_ips:
+            alternating_pulse_groups.append(group_ips)
+    alternating_pulse_peaks_ms = sorted({
+        max(0, int(value))
+        for value in alternating_pulses_config.get("peaks_ms") or []
+    })
+    alternating_pulse_start_ms = int(
+        alternating_pulses_config.get("start_ms", duration_ms + 1)
+    )
+    alternating_pulse_end_ms = max(
+        alternating_pulse_start_ms + 1,
+        int(alternating_pulses_config.get("end_ms", duration_ms)),
+    )
+    alternating_pulse_duration_ms = max(
+        40,
+        int(alternating_pulses_config.get("pulse_ms", 220)),
+    )
+    alternating_pulse_active = alternating_pulses_config.get(
+        "active_color"
+    ) or {}
+    alternating_pulse_rest = alternating_pulses_config.get(
+        "rest_color"
+    ) or {}
+    alternating_pulse_active_h = float(
+        alternating_pulse_active.get("h", 208)
+    ) % 360
+    alternating_pulse_active_s = max(
+        0.0,
+        min(1.0, float(alternating_pulse_active.get("s", 0.94))),
+    )
+    alternating_pulse_rest_h = float(
+        alternating_pulse_rest.get("h", 224)
+    ) % 360
+    alternating_pulse_rest_s = max(
+        0.0,
+        min(1.0, float(alternating_pulse_rest.get("s", 0.98))),
+    )
+    alternating_pulse_peak_b = safe_brightness(
+        alternating_pulses_config.get("peak_brightness", 255)
+    )
+    alternating_pulse_base_b = safe_brightness(
+        alternating_pulses_config.get("base_brightness", 190)
+    )
+    alternating_pulse_other_b = safe_brightness(
+        alternating_pulses_config.get("other_brightness", 45)
+    )
+
+    def realtime_alternating_pulse_state(ip, absolute_ms):
+        if (
+            not alternating_pulses_config
+            or not alternating_pulse_groups
+            or ip not in alternating_pulse_ip_group
+            or absolute_ms < alternating_pulse_start_ms
+            or absolute_ms >= alternating_pulse_end_ms
+        ):
+            return None
+        active_pulse = None
+        for pulse_index in range(len(alternating_pulse_peaks_ms) - 1, -1, -1):
+            pulse_ms = alternating_pulse_peaks_ms[pulse_index]
+            if pulse_ms > absolute_ms:
+                continue
+            if absolute_ms < pulse_ms + alternating_pulse_duration_ms:
+                active_pulse = (pulse_index, pulse_ms)
+            break
+        if active_pulse is None:
+            return None
+        pulse_index, pulse_ms = active_pulse
+        progress = max(
+            0.0,
+            min(
+                1.0,
+                (absolute_ms - pulse_ms) / alternating_pulse_duration_ms,
+            ),
+        )
+        decay = max(0.0, math.cos((math.pi / 2.0) * progress)) ** 0.7
+        active_group = pulse_index % len(alternating_pulse_groups)
+        is_active_group = alternating_pulse_ip_group[ip] == active_group
+        if is_active_group:
+            pulse_step = {
+                "mode": "colour",
+                "h": alternating_pulse_active_h,
+                "s": alternating_pulse_active_s,
+                "temp": 4000,
+            }
+            brightness = interpolate_value(
+                alternating_pulse_base_b,
+                alternating_pulse_peak_b,
+                decay,
+            )
+        else:
+            pulse_step = {
+                "mode": "colour",
+                "h": alternating_pulse_rest_h,
+                "s": alternating_pulse_rest_s,
+                "temp": 4000,
+            }
+            brightness = interpolate_value(
+                alternating_pulse_base_b,
+                alternating_pulse_other_b,
+                decay,
+            )
+        return pulse_step, brightness
+
+    blue_impacts_config = (
+        scripted.get("blue_impacts", {})
+        if isinstance(scripted.get("blue_impacts", {}), dict)
+        else {}
+    )
+    blue_impact_groups = []
+    blue_impact_ip_groups = {}
+    for raw_group in blue_impacts_config.get("groups") or []:
+        group_index = len(blue_impact_groups)
+        group_ips = []
+        for lamp_id in raw_group or []:
+            ip = get_scripted_lamp_ip(lamp_id)
+            if ip and ip in target_ips and ip not in group_ips:
+                group_ips.append(ip)
+                blue_impact_ip_groups[ip] = group_index
+        if group_ips:
+            blue_impact_groups.append(group_ips)
+    blue_impact_peaks_ms = sorted({
+        max(0, int(value))
+        for value in blue_impacts_config.get("peaks_ms") or []
+    })
+    blue_impact_start_ms = int(
+        blue_impacts_config.get("start_ms", duration_ms + 1)
+    )
+    blue_impact_end_ms = max(
+        blue_impact_start_ms + 1,
+        int(blue_impacts_config.get("end_ms", duration_ms)),
+    )
+    blue_impact_duration_ms = max(
+        40,
+        int(blue_impacts_config.get("pulse_ms", 240)),
+    )
+    blue_impact_peak_b = safe_brightness(
+        blue_impacts_config.get("peak_brightness", 255)
+    )
+    blue_impact_floor_b = safe_brightness(
+        blue_impacts_config.get("floor_brightness", 175)
+    )
+    blue_impact_palette = []
+    for raw_color in blue_impacts_config.get("palette") or []:
+        if not isinstance(raw_color, dict):
+            continue
+        try:
+            blue_impact_palette.append((
+                float(raw_color.get("h", 210)) % 360,
+                max(0.0, min(1.0, float(raw_color.get("s", 0.96)))),
+            ))
+        except (TypeError, ValueError):
+            continue
+    if not blue_impact_palette:
+        blue_impact_palette = [(210.0, 0.96)]
+
+    def realtime_blue_impact_state(ip, absolute_ms):
+        if (
+            not blue_impacts_config
+            or not blue_impact_groups
+            or ip not in blue_impact_ip_groups
+            or absolute_ms < blue_impact_start_ms
+            or absolute_ms >= blue_impact_end_ms
+        ):
+            return None
+        active_impact = None
+        for impact_index in range(len(blue_impact_peaks_ms) - 1, -1, -1):
+            impact_ms = blue_impact_peaks_ms[impact_index]
+            if impact_ms > absolute_ms:
+                continue
+            if absolute_ms < impact_ms + blue_impact_duration_ms:
+                active_impact = (impact_index, impact_ms)
+            break
+        if active_impact is None:
+            return None
+        impact_index, impact_ms = active_impact
+        active_group = impact_index % len(blue_impact_groups)
+        if blue_impact_ip_groups[ip] != active_group:
+            return None
+        progress = max(
+            0.0,
+            min(
+                1.0,
+                (absolute_ms - impact_ms) / blue_impact_duration_ms,
+            ),
+        )
+        decay = max(0.0, math.cos((math.pi / 2.0) * progress)) ** 0.55
+        brightness = interpolate_value(
+            blue_impact_floor_b,
+            blue_impact_peak_b,
+            decay,
+        )
+        hue, saturation = blue_impact_palette[
+            impact_index % len(blue_impact_palette)
+        ]
+        impact_step = {
+            "mode": "colour",
+            "h": hue,
+            "s": saturation,
+            "temp": 4000,
+        }
+        return impact_step, brightness
+
+    mixed_impacts_config = (
+        scripted.get("mixed_impacts", {})
+        if isinstance(scripted.get("mixed_impacts", {}), dict)
+        else {}
+    )
+    mixed_impact_groups = []
+    mixed_impact_ip_groups = {}
+    for raw_group in mixed_impacts_config.get("groups") or []:
+        if not isinstance(raw_group, dict):
+            continue
+        group_index = len(mixed_impact_groups)
+        group_ips = []
+        for lamp_id in raw_group.get("lamps") or []:
+            ip = get_scripted_lamp_ip(lamp_id)
+            if ip and ip in target_ips and ip not in group_ips:
+                group_ips.append(ip)
+                mixed_impact_ip_groups[ip] = group_index
+        if not group_ips:
+            continue
+        mode = str(raw_group.get("mode", "colour")).strip().lower()
+        if mode not in ("colour", "white"):
+            mode = "colour"
+        mixed_impact_groups.append({
+            "ips": group_ips,
+            "step": {
+                "mode": mode,
+                "h": float(raw_group.get("h", 210)) % 360,
+                "s": max(0.0, min(1.0, float(raw_group.get("s", 0.96)))),
+                "temp": max(0, min(255, int(raw_group.get("temp", 235)))),
+            },
+            "base_brightness": safe_brightness(
+                raw_group.get("base_brightness", 220)
+            ),
+            "peak_brightness": safe_brightness(
+                raw_group.get("peak_brightness", 255)
+            ),
+            "secondary_brightness": safe_brightness(
+                raw_group.get("secondary_brightness", 235)
+            ),
+        })
+    mixed_impact_peaks_ms = sorted({
+        max(0, int(value))
+        for value in mixed_impacts_config.get("peaks_ms") or []
+    })
+    mixed_impact_start_ms = int(
+        mixed_impacts_config.get("start_ms", duration_ms + 1)
+    )
+    mixed_impact_end_ms = max(
+        mixed_impact_start_ms + 1,
+        int(mixed_impacts_config.get("end_ms", duration_ms)),
+    )
+    mixed_impact_duration_ms = max(
+        40,
+        int(mixed_impacts_config.get("pulse_ms", 260)),
+    )
+    mixed_impact_hold_base = bool(
+        mixed_impacts_config.get("hold_base", False)
+    )
+
+    def realtime_mixed_impact_state(ip, absolute_ms):
+        if (
+            not mixed_impacts_config
+            or not mixed_impact_groups
+            or ip not in mixed_impact_ip_groups
+            or absolute_ms < mixed_impact_start_ms
+            or absolute_ms >= mixed_impact_end_ms
+        ):
+            return None
+        active_impact = None
+        for impact_index in range(len(mixed_impact_peaks_ms) - 1, -1, -1):
+            impact_ms = mixed_impact_peaks_ms[impact_index]
+            if impact_ms > absolute_ms:
+                continue
+            if absolute_ms < impact_ms + mixed_impact_duration_ms:
+                active_impact = (impact_index, impact_ms)
+            break
+        if active_impact is None:
+            if not mixed_impact_hold_base:
+                return None
+            group = mixed_impact_groups[mixed_impact_ip_groups[ip]]
+            return group["step"], group["base_brightness"]
+        impact_index, impact_ms = active_impact
+        group_index = mixed_impact_ip_groups[ip]
+        group = mixed_impact_groups[group_index]
+        progress = max(
+            0.0,
+            min(
+                1.0,
+                (absolute_ms - impact_ms) / mixed_impact_duration_ms,
+            ),
+        )
+        decay = max(0.0, math.cos((math.pi / 2.0) * progress)) ** 0.7
+        dominant_group = impact_index % len(mixed_impact_groups)
+        target_brightness = (
+            group["peak_brightness"]
+            if group_index == dominant_group
+            else group["secondary_brightness"]
+        )
+        brightness = interpolate_value(
+            group["base_brightness"],
+            target_brightness,
+            decay,
+        )
+        return group["step"], brightness
+
+    accent_windows = []
+    for raw_window in scripted.get("accent_windows") or []:
+        if not isinstance(raw_window, dict):
+            continue
+        window_groups = []
+        window_ip_groups = {}
+        for raw_group in raw_window.get("groups") or []:
+            if not isinstance(raw_group, dict):
+                continue
+            group_index = len(window_groups)
+            group_ips = []
+            for lamp_id in raw_group.get("lamps") or []:
+                ip = get_scripted_lamp_ip(lamp_id)
+                if ip and ip in target_ips and ip not in group_ips:
+                    group_ips.append(ip)
+                    window_ip_groups[ip] = group_index
+            if not group_ips:
+                continue
+            mode = str(raw_group.get("mode", "colour")).strip().lower()
+            if mode not in ("colour", "white"):
+                mode = "colour"
+            window_groups.append({
+                "step": {
+                    "mode": mode,
+                    "h": float(raw_group.get("h", 210)) % 360,
+                    "s": max(0.0, min(1.0, float(raw_group.get("s", 0.96)))),
+                    "temp": max(0, min(255, int(raw_group.get("temp", 235)))),
+                },
+                "base_brightness": safe_brightness(
+                    raw_group.get("base_brightness", 180)
+                ),
+                "peak_brightness": safe_brightness(
+                    raw_group.get("peak_brightness", 255)
+                ),
+                "secondary_brightness": safe_brightness(
+                    raw_group.get("secondary_brightness", 80)
+                ),
+            })
+        if not window_groups:
+            continue
+        window_start_ms = int(raw_window.get("start_ms", duration_ms + 1))
+        accent_windows.append({
+            "start_ms": window_start_ms,
+            "end_ms": max(
+                window_start_ms + 1,
+                int(raw_window.get("end_ms", duration_ms)),
+            ),
+            "pulse_ms": max(40, int(raw_window.get("pulse_ms", 320))),
+            "hold_base": bool(raw_window.get("hold_base", False)),
+            "peaks_ms": sorted({
+                max(0, int(value)) for value in raw_window.get("peaks_ms") or []
+            }),
+            "groups": window_groups,
+            "ip_groups": window_ip_groups,
+        })
+
+    def realtime_accent_window_state(ip, absolute_ms):
+        for window in reversed(accent_windows):
+            if (
+                absolute_ms < window["start_ms"]
+                or absolute_ms >= window["end_ms"]
+                or ip not in window["ip_groups"]
+            ):
+                continue
+            active_impact = None
+            for impact_index in range(len(window["peaks_ms"]) - 1, -1, -1):
+                impact_ms = window["peaks_ms"][impact_index]
+                if impact_ms > absolute_ms:
+                    continue
+                if absolute_ms < impact_ms + window["pulse_ms"]:
+                    active_impact = (impact_index, impact_ms)
+                break
+            group_index = window["ip_groups"][ip]
+            group = window["groups"][group_index]
+            if active_impact is None:
+                if window["hold_base"]:
+                    return group["step"], group["base_brightness"]
+                return None
+            impact_index, impact_ms = active_impact
+            progress = max(
+                0.0,
+                min(1.0, (absolute_ms - impact_ms) / window["pulse_ms"]),
+            )
+            decay = max(0.0, math.cos((math.pi / 2.0) * progress)) ** 0.7
+            dominant_group = impact_index % len(window["groups"])
+            target_brightness = (
+                group["peak_brightness"]
+                if group_index == dominant_group
+                else group["secondary_brightness"]
+            )
+            brightness = interpolate_value(
+                group["base_brightness"],
+                target_brightness,
+                decay,
+            )
+            return group["step"], brightness
+        return None
 
     simultaneous_strobe_ips = []
     for lamp_id in simultaneous_strobe_config.get("lamps") or []:
@@ -11793,6 +12726,122 @@ def run_scripted_sunset_sequence_scene(
             "temp": 4000,
         }
         return strobe_step, brightness
+
+    final_fire_ips = []
+    for lamp_id in final_fire_config.get("lamps") or []:
+        ip = get_scripted_lamp_ip(lamp_id)
+        if ip and ip in target_ips and ip not in final_fire_ips:
+            final_fire_ips.append(ip)
+    final_fire_index = {
+        ip: index for index, ip in enumerate(final_fire_ips)
+    }
+    final_fire_start_ms = int(
+        final_fire_config.get("start_ms", duration_ms + 1)
+    )
+    final_fire_end_ms = max(
+        final_fire_start_ms + 1,
+        int(final_fire_config.get("end_ms", duration_ms)),
+    )
+    final_fire_frame_ms = max(
+        120,
+        min(750, int(final_fire_config.get("frame_ms", 240))),
+    )
+    final_fire_entry_ms = max(
+        1,
+        int(final_fire_config.get("entry_ms", 900)),
+    )
+    final_fire_h = float(final_fire_config.get("h", 2)) % 360
+    final_fire_s = max(
+        0.0,
+        min(1.0, float(final_fire_config.get("s", 0.79))),
+    )
+    final_fire_start_b = safe_brightness(
+        final_fire_config.get("brillo_inicio", 3)
+    )
+    final_fire_min_b = safe_brightness(
+        final_fire_config.get("brillo_min", 8)
+    )
+    final_fire_max_b = max(
+        final_fire_min_b,
+        safe_brightness(final_fire_config.get("brillo_max", 24)),
+    )
+    raw_final_fire_periods = final_fire_config.get("periods_ms") or [
+        2600,
+        3100,
+        3700,
+        4300,
+        4900,
+    ]
+    final_fire_periods = [
+        max(1200, int(value)) for value in raw_final_fire_periods
+    ]
+    final_fire_shared_period_ms = max(
+        2400,
+        int(final_fire_config.get("shared_period_ms", 7600)),
+    )
+
+    def realtime_final_fire_state(ip, absolute_ms):
+        if (
+            not final_fire_config
+            or ip not in final_fire_index
+            or absolute_ms < final_fire_start_ms
+            or absolute_ms >= final_fire_end_ms
+        ):
+            return None
+        sampled_ms = final_fire_start_ms + (
+            ((absolute_ms - final_fire_start_ms) // final_fire_frame_ms)
+            * final_fire_frame_ms
+        )
+        local_ms = sampled_ms - final_fire_start_ms
+        index = final_fire_index[ip]
+        period_ms = final_fire_periods[index % len(final_fire_periods)]
+        phase = index * 0.91
+        slow_wave = (
+            math.sin((local_ms / period_ms) * math.pi * 2 + phase) + 1.0
+        ) / 2.0
+        detail_wave = (
+            math.sin(
+                (local_ms / max(900, period_ms * 0.43)) * math.pi * 2
+                + (index * 1.47)
+            )
+            + 1.0
+        ) / 2.0
+        shared_wave = (
+            math.sin(
+                (local_ms / final_fire_shared_period_ms) * math.pi * 2
+            )
+            + 1.0
+        ) / 2.0
+        flame = max(
+            0.0,
+            min(
+                1.0,
+                (slow_wave * 0.58)
+                + (detail_wave * 0.27)
+                + (shared_wave * 0.15),
+            ),
+        )
+        fire_brightness = interpolate_value(
+            final_fire_min_b,
+            final_fire_max_b,
+            flame,
+        )
+        entry_progress = max(
+            0.0,
+            min(1.0, local_ms / final_fire_entry_ms),
+        )
+        entry_eased = -(math.cos(math.pi * entry_progress) - 1.0) / 2.0
+        brightness = interpolate_value(
+            final_fire_start_b,
+            fire_brightness,
+            entry_eased,
+        )
+        return {
+            "mode": "colour",
+            "h": final_fire_h,
+            "s": final_fire_s,
+            "temp": 4000,
+        }, brightness
 
     def dance_brightness(step, index, elapsed_ms):
         base = safe_brightness(step.get("brillo", 180))
@@ -12752,12 +13801,65 @@ def run_scripted_sunset_sequence_scene(
                 if closing_transition_state is not None:
                     render_step, brightness = closing_transition_state
 
+                storm_warning_state = realtime_storm_warning_state(
+                    ip,
+                    absolute_ms,
+                )
+                if storm_warning_state is not None:
+                    render_step, brightness = storm_warning_state
+
+                storm_layer_state = realtime_storm_layer_state(
+                    ip,
+                    absolute_ms,
+                )
+                if storm_layer_state is not None:
+                    render_step, brightness = storm_layer_state
+
                 simultaneous_strobe_state = realtime_simultaneous_strobe_state(
                     ip,
                     absolute_ms,
                 )
                 if simultaneous_strobe_state is not None:
                     render_step, brightness = simultaneous_strobe_state
+
+                final_fire_state = realtime_final_fire_state(
+                    ip,
+                    absolute_ms,
+                )
+                if final_fire_state is not None:
+                    render_step, brightness = final_fire_state
+
+                alternating_pulse_state = realtime_alternating_pulse_state(
+                    ip,
+                    absolute_ms,
+                )
+                if alternating_pulse_state is not None:
+                    render_step, brightness = alternating_pulse_state
+
+                blue_impact_state = realtime_blue_impact_state(
+                    ip,
+                    absolute_ms,
+                )
+                if blue_impact_state is not None:
+                    render_step, brightness = blue_impact_state
+
+                mixed_impact_state = realtime_mixed_impact_state(
+                    ip,
+                    absolute_ms,
+                )
+                if mixed_impact_state is not None:
+                    render_step, brightness = mixed_impact_state
+
+                accent_window_state = realtime_accent_window_state(
+                    ip,
+                    absolute_ms,
+                )
+                if accent_window_state is not None:
+                    render_step, brightness = accent_window_state
+
+                lightning_state = realtime_lightning_state(ip, absolute_ms)
+                if lightning_state is not None:
+                    render_step, brightness = lightning_state
 
                 flower_overlay_state = get_espacio_midi_flower_overlay_state(ip)
                 if flower_overlay_state is not None:
@@ -16186,7 +17288,7 @@ def run_scripted_maria_birth_scene(scene_data, token, scene_name, start_at_ms=0)
 
 def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0):
     scripted = scene_data.get("scripted_scene", {})
-    duration_ms = max(1000, int(scripted.get("duration_ms", 416000)))
+    duration_ms = max(1000, int(scripted.get("duration_ms", 390281)))
     start_at_ms = max(0, min(max(0, duration_ms - 1), int(start_at_ms or 0)))
     opening = scripted.get("opening_state") or {}
     warm_lamp_ids = [
@@ -16290,7 +17392,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
     blue_expansion = scripted.get("blue_expansion") or {}
     blue_expansion_at_ms = max(
         l17_blue_end_ms,
-        int(blue_expansion.get("at_ms", 128000)),
+        int(blue_expansion.get("at_ms", 102281)),
     )
     blue_expansion_lamp_ids = [
         str(lamp_id)
@@ -16307,7 +17409,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
     warm_group_change = scripted.get("warm_group_change") or {}
     warm_group_at_ms = max(
         blue_expansion_at_ms,
-        int(warm_group_change.get("at_ms", 176000)),
+        int(warm_group_change.get("at_ms", 150281)),
     )
     warm_group_lamp_ids = [
         str(lamp_id)
@@ -16320,7 +17422,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
     warm_group_restore = scripted.get("warm_group_restore") or {}
     warm_group_restore_at_ms = max(
         warm_group_at_ms,
-        int(warm_group_restore.get("at_ms", 183900)),
+        int(warm_group_restore.get("at_ms", 158181)),
     )
     restore_blue_lamp_ids = [
         str(lamp_id)
@@ -16334,7 +17436,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
     unify_l16 = scripted.get("unify_l16") or {}
     unify_l16_at_ms = max(
         warm_group_restore_at_ms,
-        int(unify_l16.get("at_ms", 191097)),
+        int(unify_l16.get("at_ms", 165378)),
     )
     unify_l16_lamp_ids = [
         str(lamp_id)
@@ -16356,7 +17458,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
     )
     red_tension_end_ms = max(
         red_tension_start_ms + 1,
-        int(red_tension.get("end_ms", 258023)),
+        int(red_tension.get("end_ms", 232304)),
     )
     red_tension_tick_ms = max(
         80,
@@ -16458,7 +17560,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
     )
     post_impact_end_ms = max(
         post_impact_start_ms + 1,
-        int(post_impact_transition.get("end_ms", 349000)),
+        int(post_impact_transition.get("end_ms", 323281)),
     )
     post_impact_tick_ms = max(
         80,
@@ -16493,7 +17595,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
     )
     l8_heartbeat_end_ms = max(
         l8_heartbeat_start_ms + 1,
-        int(l8_heartbeat.get("end_ms", 370000)),
+        int(l8_heartbeat.get("end_ms", 344281)),
     )
     l8_heartbeat_tick_ms = max(
         40,
@@ -16515,7 +17617,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
     )
     active_wave_end_ms = max(
         active_wave_start_ms + 1,
-        int(active_wave.get("end_ms", 400000)),
+        int(active_wave.get("end_ms", 374281)),
     )
     active_wave_tick_ms = max(
         60,
@@ -16540,7 +17642,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
     )
     final_transition_end_ms = max(
         final_transition_start_ms + 1,
-        int(final_transition.get("end_ms", 415000)),
+        int(final_transition.get("end_ms", 389281)),
     )
     final_transition_tick_ms = max(
         80,
@@ -21662,6 +22764,18 @@ def rebuild_midi_mappings():
         "trigger_flower_sink_all": lambda: root.after(
             0,
             trigger_all_espacio_midi_flower_sink,
+        ),
+        "trigger_flower_sink_all_2": lambda: root.after(
+            0,
+            lambda: trigger_all_espacio_midi_flower_sink(2),
+        ),
+        "trigger_flower_sink_all_3": lambda: root.after(
+            0,
+            lambda: trigger_all_espacio_midi_flower_sink(3),
+        ),
+        "trigger_flower_sink_all_4": lambda: root.after(
+            0,
+            lambda: trigger_all_espacio_midi_flower_sink(4),
         ),
         "drum_hit": lambda: root.after(0, lambda: efecto_golpe_de_tambor(
             send_lamp_color_safe,
