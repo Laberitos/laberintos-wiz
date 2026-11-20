@@ -92,6 +92,7 @@ active_scene_runtime = {
     "elapsed_ms": 0,
 }
 espacio_midi_effect_ips = set()
+scene_midi_muted_ips = set()
 
 
 def build_waiting_scene_lamp_state():
@@ -102,6 +103,20 @@ def build_waiting_scene_lamp_state():
         "temp": 4000,
         "brightness": 0,
     }
+
+
+def is_active_scene_target(ip):
+    return bool(
+        active_scene_runtime.get("name")
+        and ip in active_scene_runtime.get("target_ips", set())
+    )
+
+
+def is_scene_lamp_temporarily_off(ip):
+    return bool(
+        active_scene_runtime.get("name")
+        and ip in scene_midi_muted_ips
+    )
 
 
 # ===== CONTROLADORES WIZ PERSISTENTES =====
@@ -759,6 +774,8 @@ def map_slider_to_wiz_temp(value):
 
 
 def send_lamp_white(ip, brillo_slider, temp_slider):
+    if is_scene_lamp_temporarily_off(ip):
+        return
     if not lamp_status.get(ip, True):
         return
 
@@ -796,6 +813,8 @@ def normalize_scene_colortemp(value):
 
 
 def send_lamp_white_scene(ip, brillo, temp):
+    if is_scene_lamp_temporarily_off(ip):
+        return
     if not lamp_status.get(ip, True):
         return
 
@@ -974,7 +993,8 @@ async def _send_color_async(ip, h, s, b):
 
 
 def send_lamp_color_safe(ip, h, s, b):
-
+    if is_scene_lamp_temporarily_off(ip):
+        return
     if not lamp_status.get(ip, False):
         return
 
@@ -6950,6 +6970,7 @@ def set_active_scene_runtime(name=None, scene_data=None):
     active_scene_runtime["lamp_states"] = {}
     active_scene_runtime["disconnected_ips"] = set()
     active_scene_runtime["elapsed_ms"] = 0
+    scene_midi_muted_ips.clear()
     espacio_midi_flower_states.clear()
     if scene_data:
         try:
@@ -6989,6 +7010,10 @@ def reapply_active_scene_state_to_reconnected_lamp(
         return False
     if ip not in active_scene_runtime.get("target_ips", set()):
         return False
+    if is_scene_lamp_temporarily_off(ip):
+        selected_devices[ip].set(False)
+        send_off(ip)
+        return True
 
     scene_state = active_scene_runtime.get("lamp_states", {}).get(ip)
     if not isinstance(scene_state, dict):
@@ -7178,6 +7203,21 @@ def remove_ip_from_active_scene_effect(ip, turn_off=True):
 def espacio_midi_set_lamp_power(ip, powered):
     panel = panels.get(ip)
     if panel is None:
+        return
+    if is_active_scene_target(ip):
+        if powered:
+            scene_midi_muted_ips.discard(ip)
+            effect_retired_ips.setdefault("atardecer", set()).discard(ip)
+            espacio_midi_effect_ips.add(ip)
+            reapply_active_scene_state_to_reconnected_lamp(ip, force=True)
+        else:
+            scene_midi_muted_ips.add(ip)
+            espacio_midi_effect_ips.add(ip)
+            selected_devices[ip].set(False)
+            send_off(ip)
+        update_panel_visual(panel)
+        sync_espacio_laberintos_current_state(ip)
+        refresh_espacio_midi_leds()
         return
     if is_ip_in_active_scene_effect(ip):
         if powered:
@@ -8439,8 +8479,17 @@ def handle_espacio_midi_note(note):
         espacio_midi_freeze_lamp(ip)
         espacio_status_var.set(f"{lamp_id} congelada fuera de la seleccion viva.")
     else:
-        espacio_midi_set_lamp_power(ip, not selected_devices[ip].get())
-        estado = "encendida" if selected_devices[ip].get() else "apagada"
+        if is_active_scene_target(ip):
+            restore_to_scene = ip in scene_midi_muted_ips
+            espacio_midi_set_lamp_power(ip, restore_to_scene)
+            estado = (
+                "reincorporada a la escena"
+                if restore_to_scene
+                else "apagada temporalmente; la escena sigue corriendo"
+            )
+        else:
+            espacio_midi_set_lamp_power(ip, not selected_devices[ip].get())
+            estado = "encendida" if selected_devices[ip].get() else "apagada"
         espacio_status_var.set(f"{lamp_id} {estado} desde MIDI.")
     refresh_espacio_midi_leds()
     return True
@@ -12702,6 +12751,22 @@ def run_scripted_sunset_sequence_scene(
         0,
         min(255, int(simultaneous_strobe_config.get("brillo_off", 0))),
     )
+    simultaneous_strobe_rhythm_peaks_ms = sorted(
+        int(value)
+        for value in simultaneous_strobe_config.get("rhythm_peaks_ms") or []
+        if simultaneous_strobe_start_ms <= int(value) < simultaneous_strobe_end_ms
+    )
+    simultaneous_strobe_rhythm_burst_ms = max(
+        simultaneous_strobe_on_ms + simultaneous_strobe_off_ms,
+        int(simultaneous_strobe_config.get("rhythm_burst_ms", 420)),
+    )
+    simultaneous_strobe_rhythm_accent_ms = max(
+        0,
+        min(
+            simultaneous_strobe_rhythm_burst_ms,
+            int(simultaneous_strobe_config.get("rhythm_accent_ms", 0)),
+        ),
+    )
 
     def realtime_simultaneous_strobe_state(ip, absolute_ms):
         if (
@@ -12712,11 +12777,29 @@ def run_scripted_sunset_sequence_scene(
         ):
             return None
 
-        local_ms = absolute_ms - simultaneous_strobe_start_ms
+        continuous_local_ms = absolute_ms - simultaneous_strobe_start_ms
+        local_ms = continuous_local_ms
+        accent_active = False
+        if (
+            simultaneous_strobe_rhythm_peaks_ms
+            and absolute_ms >= simultaneous_strobe_rhythm_peaks_ms[0]
+        ):
+            latest_peak_ms = max(
+                peak_ms
+                for peak_ms in simultaneous_strobe_rhythm_peaks_ms
+                if peak_ms <= absolute_ms
+            )
+            local_ms = absolute_ms - latest_peak_ms
+            if local_ms < simultaneous_strobe_rhythm_accent_ms:
+                accent_active = True
+            elif local_ms < simultaneous_strobe_rhythm_burst_ms:
+                local_ms -= simultaneous_strobe_rhythm_accent_ms
+            else:
+                local_ms = continuous_local_ms
         cycle_ms = simultaneous_strobe_on_ms + simultaneous_strobe_off_ms
         brightness = (
             simultaneous_strobe_peak
-            if local_ms % cycle_ms < simultaneous_strobe_on_ms
+            if accent_active or local_ms % cycle_ms < simultaneous_strobe_on_ms
             else simultaneous_strobe_low
         )
         strobe_step = {
@@ -14635,9 +14718,24 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
     heartbeat_lamp_id = str(heartbeat.get("lamp", "L8"))
     heartbeat_hue = float(heartbeat.get("h", 5)) % 360
     heartbeat_saturation = max(0.0, min(1.0, float(heartbeat.get("s", 0.51))))
+    heartbeat_start_ms = max(
+        calm_start_ms,
+        int(heartbeat.get("start_ms", collapse_start_ms)),
+    )
+    heartbeat_end_ms = max(
+        heartbeat_start_ms + 1,
+        int(heartbeat.get("end_ms", puppet_end_ms)),
+    )
     heartbeat_min_brightness = safe_brightness(heartbeat.get("brillo_min", 8))
+    heartbeat_start_max_brightness = safe_brightness(
+        heartbeat.get("brillo_max_start", heartbeat.get("brillo_max", 180))
+    )
     heartbeat_max_brightness = safe_brightness(heartbeat.get("brillo_max", 180))
-    heartbeat_period_ms = max(700, int(heartbeat.get("period_ms", 1500)))
+    heartbeat_period_start_ms = max(
+        500,
+        int(heartbeat.get("period_start_ms", heartbeat.get("period_ms", 1500))),
+    )
+    heartbeat_period_ms = max(420, int(heartbeat.get("period_ms", 700)))
     heartbeat_second_peak_factor = max(
         0.5,
         min(1.0, float(heartbeat.get("second_peak_factor", 0.90))),
@@ -14894,6 +14992,46 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
                 steps_by_ip[ip] = normalized
 
     initial_states = scripted.get("initial_states") or {}
+    opening_initial_lamp_ids = {
+        str(lamp_id) for lamp_id in scripted.get("opening_initial_lamps") or []
+    }
+    opening_initial_ips = (
+        {
+            ip
+            for lamp_id in opening_initial_lamp_ids
+            if (ip := get_scripted_lamp_ip(lamp_id)) in target_ips
+        }
+        if opening_initial_lamp_ids
+        else set(target_ips)
+    )
+    opening_bridge = scripted.get("opening_blue_bridge") or {}
+    opening_bridge_ip = get_scripted_lamp_ip(
+        str(opening_bridge.get("lamp", ""))
+    )
+    if opening_bridge_ip not in target_ips:
+        opening_bridge_ip = None
+    opening_bridge_blue_start_ms = max(
+        initial_hold_ms,
+        int(opening_bridge.get("blue_grow_start_ms", initial_hold_ms)),
+    )
+    opening_bridge_blue_end_ms = max(
+        opening_bridge_blue_start_ms + 1,
+        int(opening_bridge.get("blue_grow_end_ms", 6000)),
+    )
+    opening_bridge_warm_end_ms = max(
+        opening_bridge_blue_end_ms + 1,
+        int(opening_bridge.get("warm_fade_end_ms", 10000)),
+    )
+    opening_bridge_peak_brightness = safe_brightness(
+        opening_bridge.get("blue_peak_brightness", 32)
+    )
+    opening_bridge_warm_entry_brightness = safe_brightness(
+        opening_bridge.get("warm_entry_brightness", 96)
+    )
+    opening_bridge_full_end_ms = max(
+        opening_bridge_warm_end_ms + 1,
+        int(opening_bridge.get("warm_full_end_ms", 15000)),
+    )
     rebirth_entry_by_ip = {}
     for entry in rebirth_entries:
         for lamp_id in entry["lamps"]:
@@ -14976,6 +15114,9 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
 
     def apply_initial_state():
         for ip in target_ips:
+            if ip not in opening_initial_ips:
+                apply_off(ip)
+                continue
             lamp_id = target_ids_by_ip.get(ip, "")
             state = initial_states.get(lamp_id, {})
             apply_colour(
@@ -14990,6 +15131,72 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
 
     def apply_progressive_warm(elapsed_ms):
         for ip in target_ips:
+            if ip == opening_bridge_ip:
+                lamp_id = target_ids_by_ip.get(ip, "")
+                state = initial_states.get(lamp_id, {})
+                initial_blue_brightness = safe_brightness(state.get("brillo", 8))
+                if elapsed_ms < opening_bridge_blue_end_ms:
+                    blue_progress = ease_in_out_sine(
+                        max(
+                            0.0,
+                            min(
+                                1.0,
+                                (elapsed_ms - opening_bridge_blue_start_ms)
+                                / max(
+                                    1,
+                                    opening_bridge_blue_end_ms
+                                    - opening_bridge_blue_start_ms,
+                                ),
+                            ),
+                        )
+                    )
+                    apply_colour(
+                        ip,
+                        float(state.get("h", 216)) % 360,
+                        max(0.0, min(1.0, float(state.get("s", 0.90)))),
+                        interpolate_value(
+                            initial_blue_brightness,
+                            opening_bridge_peak_brightness,
+                            blue_progress,
+                        ),
+                    )
+                elif elapsed_ms < opening_bridge_warm_end_ms:
+                    warm_progress = ease_in_out_sine(
+                        (elapsed_ms - opening_bridge_blue_end_ms)
+                        / max(
+                            1,
+                            opening_bridge_warm_end_ms
+                            - opening_bridge_blue_end_ms,
+                        )
+                    )
+                    apply_white(
+                        ip,
+                        interpolate_value(
+                            opening_bridge_peak_brightness,
+                            opening_bridge_warm_entry_brightness,
+                            warm_progress,
+                        ),
+                    )
+                elif elapsed_ms < opening_bridge_full_end_ms:
+                    full_progress = ease_in_out_sine(
+                        (elapsed_ms - opening_bridge_warm_end_ms)
+                        / max(
+                            1,
+                            opening_bridge_full_end_ms
+                            - opening_bridge_warm_end_ms,
+                        )
+                    )
+                    apply_white(
+                        ip,
+                        interpolate_value(
+                            opening_bridge_warm_entry_brightness,
+                            warm_brightness,
+                            full_progress,
+                        ),
+                    )
+                else:
+                    apply_white(ip, warm_brightness)
+                continue
             step = steps_by_ip.get(ip)
             if step is None or elapsed_ms < step["at_ms"]:
                 apply_off(ip)
@@ -15057,8 +15264,7 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
         )
         for ip in target_ips:
             apply_white(ip, brightness)
-        for ip in extra_puppet_ips:
-            apply_off(ip)
+        apply_extra_puppet_heartbeat(elapsed_ms)
         sync_espacio_laberintos_current_state(all_scene_ips)
 
     def apply_collapse_pulses(elapsed_ms):
@@ -15104,30 +15310,56 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
                         )
         for ip in target_ips:
             apply_white(ip, brightness)
-        for ip in extra_puppet_ips:
-            apply_off(ip)
+        apply_extra_puppet_heartbeat(elapsed_ms)
         sync_espacio_laberintos_current_state(all_scene_ips)
 
     def heartbeat_brightness(elapsed_ms):
-        local_ms = (elapsed_ms - puppet_start_ms) % heartbeat_period_ms
-        first_peak_ms = max(80, int(heartbeat_period_ms * 0.10))
-        first_fall_ms = max(first_peak_ms + 80, int(heartbeat_period_ms * 0.20))
-        second_peak_ms = max(first_fall_ms + 70, int(heartbeat_period_ms * 0.30))
-        second_fall_ms = max(second_peak_ms + 100, int(heartbeat_period_ms * 0.43))
+        growth = ease_in_out_sine(
+            max(
+                0.0,
+                min(
+                    1.0,
+                    (elapsed_ms - heartbeat_start_ms)
+                    / max(1, heartbeat_end_ms - heartbeat_start_ms),
+                ),
+            )
+        )
+        current_period_ms = max(
+            420,
+            int(
+                interpolate_value(
+                    heartbeat_period_start_ms,
+                    heartbeat_period_ms,
+                    growth,
+                )
+            ),
+        )
+        current_max_brightness = safe_brightness(
+            interpolate_value(
+                heartbeat_start_max_brightness,
+                heartbeat_max_brightness,
+                growth,
+            )
+        )
+        local_ms = (elapsed_ms - heartbeat_start_ms) % current_period_ms
+        first_peak_ms = max(55, int(current_period_ms * 0.10))
+        first_fall_ms = max(first_peak_ms + 55, int(current_period_ms * 0.20))
+        second_peak_ms = max(first_fall_ms + 45, int(current_period_ms * 0.30))
+        second_fall_ms = max(second_peak_ms + 65, int(current_period_ms * 0.43))
         second_level = interpolate_value(
             heartbeat_min_brightness,
-            heartbeat_max_brightness,
+            current_max_brightness,
             heartbeat_second_peak_factor,
         )
         if local_ms < first_peak_ms:
             return interpolate_value(
                 heartbeat_min_brightness,
-                heartbeat_max_brightness,
+                current_max_brightness,
                 ease_in_out_sine(local_ms / first_peak_ms),
             )
         if local_ms < first_fall_ms:
             return interpolate_value(
-                heartbeat_max_brightness,
+                current_max_brightness,
                 heartbeat_min_brightness,
                 ease_in_out_sine(
                     (local_ms - first_peak_ms) / max(1, first_fall_ms - first_peak_ms)
@@ -15151,6 +15383,22 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
             )
         return heartbeat_min_brightness
 
+    def apply_extra_puppet_heartbeat(elapsed_ms):
+        for ip in extra_puppet_ips:
+            if (
+                heartbeat_ip is not None
+                and ip == heartbeat_ip
+                and heartbeat_start_ms <= elapsed_ms < heartbeat_end_ms
+            ):
+                apply_colour(
+                    ip,
+                    heartbeat_hue,
+                    heartbeat_saturation,
+                    heartbeat_brightness(elapsed_ms),
+                )
+            else:
+                apply_off(ip)
+
     def apply_puppet_final(elapsed_ms):
         phase = ((elapsed_ms - puppet_start_ms) % puppet_period_ms) / puppet_period_ms
         wave = phase * 2.0 if phase < 0.5 else (1.0 - phase) * 2.0
@@ -15163,7 +15411,11 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
         for ip in all_scene_ips:
             if ip in violet_set:
                 apply_colour(ip, puppet_hue, puppet_saturation, violet_brightness)
-            elif heartbeat_ip is not None and ip == heartbeat_ip:
+            elif (
+                heartbeat_ip is not None
+                and ip == heartbeat_ip
+                and heartbeat_start_ms <= elapsed_ms < heartbeat_end_ms
+            ):
                 apply_colour(
                     ip,
                     heartbeat_hue,
@@ -15463,8 +15715,11 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
             return
         if elapsed_ms < thunder_start_ms:
             apply_puppet_final(elapsed_ms)
+            next_boundary_ms = thunder_start_ms
+            if elapsed_ms < heartbeat_end_ms:
+                next_boundary_ms = min(next_boundary_ms, heartbeat_end_ms)
             root.after(
-                min(puppet_tick_ms, max(1, thunder_start_ms - elapsed_ms)),
+                min(puppet_tick_ms, max(1, next_boundary_ms - elapsed_ms)),
                 tick,
             )
             return
@@ -15676,6 +15931,73 @@ def run_scripted_separation_scene(scene_data, token, scene_name, start_at_ms=0):
     blue_variation_order_ids = [
         str(lamp_id) for lamp_id in blue_variations.get("lamp_order") or []
     ]
+    final_isolation = scripted.get("final_isolation") or {}
+    final_isolation_enabled = bool(final_isolation)
+    final_isolation_start_ms = min(
+        duration_ms,
+        max(
+            blue_variations_end_ms,
+            int(final_isolation.get("start_ms", duration_ms)),
+        ),
+    )
+    final_isolation_end_ms = min(
+        duration_ms,
+        max(
+            final_isolation_start_ms + 1,
+            int(final_isolation.get("end_ms", duration_ms)),
+        ),
+    )
+    final_isolation_keep_ids = {
+        str(lamp_id) for lamp_id in final_isolation.get("keep_lamps") or []
+    }
+    final_isolation_keep_brightness = safe_brightness(
+        final_isolation.get("keep_brightness", blue_low_brightness)
+    )
+    final_isolation_groups = []
+    for group in final_isolation.get("groups") or []:
+        group_start_ms = max(
+            final_isolation_start_ms,
+            min(final_isolation_end_ms, int(group.get("at_ms", final_isolation_start_ms))),
+        )
+        final_isolation_groups.append({
+            "at_ms": group_start_ms,
+            "fade_ms": max(1, int(group.get("fade_ms", 4000))),
+            "lamp_ids": [str(lamp_id) for lamp_id in group.get("lamps") or []],
+        })
+    puppet_breath = scripted.get("puppet_breath") or {}
+    puppet_breath_enabled = bool(puppet_breath)
+    puppet_breath_lamp_id = str(puppet_breath.get("lamp", "L8"))
+    puppet_breath_ip = (
+        get_scripted_lamp_ip(puppet_breath_lamp_id)
+        if puppet_breath_enabled
+        else None
+    )
+    puppet_breath_start_ms = max(
+        0,
+        int(puppet_breath.get("start_ms", 216000)),
+    )
+    puppet_breath_end_ms = min(
+        duration_ms,
+        max(
+            puppet_breath_start_ms + 1,
+            int(puppet_breath.get("end_ms", 245000)),
+        ),
+    )
+    puppet_breath_h = float(puppet_breath.get("h", 190)) % 360
+    puppet_breath_s = max(
+        0.0,
+        min(1.0, float(puppet_breath.get("s", 0.98))),
+    )
+    puppet_breath_peak = safe_brightness(puppet_breath.get("brillo_max", 255))
+    puppet_breath_floor = min(
+        puppet_breath_peak,
+        safe_brightness(puppet_breath.get("brillo_min", 48)),
+    )
+    puppet_breath_period_ms = max(
+        2400,
+        int(puppet_breath.get("period_ms", 8000)),
+    )
+    puppet_breath_finished = [False]
     blue_palette = []
     for color in blue_variations.get("palette") or []:
         blue_palette.append(
@@ -15727,8 +16049,22 @@ def run_scripted_separation_scene(scene_data, token, scene_name, start_at_ms=0):
     for ip in target_ips:
         if ip not in blue_variation_ips:
             blue_variation_ips.append(ip)
+    final_isolation_keep_ips = {
+        ip
+        for lamp_id in final_isolation_keep_ids
+        if (ip := get_scripted_lamp_ip(lamp_id)) in target_ips
+    }
+    final_isolation_group_by_ip = {}
+    for group in final_isolation_groups:
+        for lamp_id in group["lamp_ids"]:
+            ip = get_scripted_lamp_ip(lamp_id)
+            if ip in target_ips and ip not in final_isolation_keep_ips:
+                final_isolation_group_by_ip[ip] = group
 
-    claim_lamps_for_manual_control(target_ips)
+    claimed_ips = list(target_ips)
+    if puppet_breath_ip and puppet_breath_ip not in claimed_ips:
+        claimed_ips.append(puppet_breath_ip)
+    claim_lamps_for_manual_control(claimed_ips)
 
     def apply_zone_state(zone, hue, sat, brightness):
         brightness = safe_brightness(brightness)
@@ -16016,6 +16352,79 @@ def run_scripted_separation_scene(scene_data, token, scene_name, start_at_ms=0):
             update_lamp_state(ip, "colour", hue, saturation, 4000, brightness)
         sync_espacio_laberintos_current_state(target_ips)
 
+    def apply_puppet_breath(elapsed_ms):
+        if not puppet_breath_ip or elapsed_ms < puppet_breath_start_ms:
+            return
+        if elapsed_ms >= puppet_breath_end_ms:
+            if puppet_breath_finished[0]:
+                return
+            puppet_breath_finished[0] = True
+            selected_devices[puppet_breath_ip].set(False)
+            send_off(puppet_breath_ip)
+            update_lamp_state(
+                puppet_breath_ip,
+                "colour",
+                puppet_breath_h,
+                puppet_breath_s,
+                4000,
+                0,
+            )
+            sync_espacio_laberintos_current_state([puppet_breath_ip])
+            return
+
+        local_ms = elapsed_ms - puppet_breath_start_ms
+        progress = max(
+            0.0,
+            min(
+                1.0,
+                local_ms / max(1, puppet_breath_end_ms - puppet_breath_start_ms),
+            ),
+        )
+        decay = 1.0 - progress
+        wave = (1.0 + math.cos((local_ms / puppet_breath_period_ms) * math.pi * 2)) / 2.0
+        current_peak = puppet_breath_peak * decay
+        current_floor = puppet_breath_floor * decay
+        brightness = safe_brightness(
+            current_floor + ((current_peak - current_floor) * wave)
+        )
+        panel = panels.get(puppet_breath_ip)
+        selected_devices[puppet_breath_ip].set(brightness > 0)
+        if panel is not None:
+            panel.last_mode = "colour"
+            panel.mode_var.set("colour")
+            panel.last_hue = puppet_breath_h
+            panel.last_sat = puppet_breath_s
+            panel.last_brillo = brightness
+            try:
+                panel.brillo_var.set(brightness)
+                panel.colorwheel_lamp.set_color(
+                    puppet_breath_h,
+                    puppet_breath_s,
+                    max(0.01, brightness / 255),
+                )
+            except Exception:
+                pass
+            set_panel_mode(panel, "colour", send=False)
+            update_panel_visual(panel)
+        if brightness > 0:
+            send_lamp_color_safe(
+                puppet_breath_ip,
+                puppet_breath_h,
+                puppet_breath_s,
+                brightness,
+            )
+        else:
+            send_off(puppet_breath_ip)
+        update_lamp_state(
+            puppet_breath_ip,
+            "colour",
+            puppet_breath_h,
+            puppet_breath_s,
+            4000,
+            brightness,
+        )
+        sync_espacio_laberintos_current_state([puppet_breath_ip])
+
     def blue_variation_state(index, elapsed_ms):
         local_ms = max(
             0,
@@ -16090,6 +16499,90 @@ def run_scripted_separation_scene(scene_data, token, scene_name, start_at_ms=0):
             states[ip] = (hue, saturation, brightness)
         apply_individual_colour_states(states)
 
+    def apply_final_isolation(elapsed_ms):
+        def baseline_brightness(brightness, at_ms):
+            fade_progress = ease_in_out_sine(
+                max(
+                    0.0,
+                    min(
+                        1.0,
+                        (at_ms - blue_variations_end_ms)
+                        / max(1, blue_fade_end_ms - blue_variations_end_ms),
+                    ),
+                )
+            )
+            return safe_brightness(
+                interpolate_value(brightness, blue_low_brightness, fade_progress)
+            )
+
+        states = {}
+        for index, ip in enumerate(blue_variation_ips):
+            hue, saturation, brightness = blue_variation_state(
+                index,
+                blue_variations_end_ms,
+            )
+            if ip in final_isolation_keep_ips:
+                start_brightness = baseline_brightness(
+                    brightness,
+                    final_isolation_start_ms,
+                )
+                progress = ease_in_out_sine(
+                    max(
+                        0.0,
+                        min(
+                            1.0,
+                            (elapsed_ms - final_isolation_start_ms)
+                            / max(
+                                1,
+                                final_isolation_end_ms - final_isolation_start_ms,
+                            ),
+                        ),
+                    )
+                )
+                lamp_brightness = interpolate_value(
+                    start_brightness,
+                    final_isolation_keep_brightness,
+                    progress,
+                )
+            else:
+                group = final_isolation_group_by_ip.get(ip)
+                group_start_ms = (
+                    group["at_ms"] if group else final_isolation_start_ms
+                )
+                group_fade_ms = (
+                    group["fade_ms"]
+                    if group
+                    else final_isolation_end_ms - final_isolation_start_ms
+                )
+                if elapsed_ms < group_start_ms:
+                    lamp_brightness = baseline_brightness(brightness, elapsed_ms)
+                else:
+                    start_brightness = baseline_brightness(
+                        brightness,
+                        group_start_ms,
+                    )
+                    progress = ease_in_out_sine(
+                        max(
+                            0.0,
+                            min(
+                                1.0,
+                                (elapsed_ms - group_start_ms)
+                                / max(1, group_fade_ms),
+                            ),
+                        )
+                    )
+                    lamp_brightness = interpolate_value(
+                        start_brightness,
+                        0,
+                        progress,
+                    )
+            states[ip] = (
+                hue,
+                saturation,
+                safe_brightness(lamp_brightness),
+            )
+        apply_individual_colour_states(states)
+
     def apply_post_candle_timeline(elapsed_ms):
         if elapsed_ms < post_warm_fade_end_ms:
             progress = ease_in_out_sine(
@@ -16156,6 +16649,14 @@ def run_scripted_separation_scene(scene_data, token, scene_name, start_at_ms=0):
             apply_blue_variations(elapsed_ms)
             return blue_variation_frame_ms
 
+        if (
+            final_isolation_enabled
+            and elapsed_ms >= final_isolation_start_ms
+            and elapsed_ms < final_isolation_end_ms
+        ):
+            apply_final_isolation(elapsed_ms)
+            return blue_variation_frame_ms
+
         if blue_variations_enabled and elapsed_ms < blue_fade_end_ms:
             fade_progress = ease_in_out_sine(
                 (elapsed_ms - blue_variations_end_ms)
@@ -16163,6 +16664,10 @@ def run_scripted_separation_scene(scene_data, token, scene_name, start_at_ms=0):
             )
             apply_blue_variations(blue_variations_end_ms, fade_progress)
             return blue_variation_frame_ms
+
+        if final_isolation_enabled and elapsed_ms >= final_isolation_end_ms:
+            apply_final_isolation(final_isolation_end_ms)
+            return max(1, duration_ms - elapsed_ms)
 
         if blue_variations_enabled:
             apply_blue_variations(blue_variations_end_ms, 1.0)
@@ -16238,7 +16743,9 @@ def run_scripted_separation_scene(scene_data, token, scene_name, start_at_ms=0):
     def finish():
         if fade_token[0] != token:
             return
-        if blue_variations_enabled:
+        if final_isolation_enabled:
+            apply_final_isolation(final_isolation_end_ms)
+        elif blue_variations_enabled:
             apply_blue_variations(blue_variations_end_ms, 1.0)
         elif post_candle_enabled:
             apply_post_colour_state(post_blue_h, post_blue_s, post_blue_brightness)
@@ -16252,6 +16759,7 @@ def run_scripted_separation_scene(scene_data, token, scene_name, start_at_ms=0):
         if fade_token[0] != token:
             return
         elapsed_ms = int((time.monotonic() - start_time) * 1000)
+        apply_puppet_breath(elapsed_ms)
         if elapsed_ms >= duration_ms:
             finish()
             return

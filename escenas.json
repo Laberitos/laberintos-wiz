@@ -671,7 +671,7 @@
       "lamparas": {},
       "scripted_scene": {
         "type": "laberintos_sunset_sequence",
-        "summary": "09:04 | onda hasta 06:20 | estrobo visible hasta 06:47.500 | fuego bajo final | sin L8",
+        "summary": "09:04 | onda hasta 05:59 | estrobo continuo y rítmico hasta 06:47.500 | fuego bajo final | sin L8",
         "duration_ms": 544000,
         "tick_ms": 80,
         "realtime_timeline": true,
@@ -1374,7 +1374,7 @@
         },
         "perimeter_wave": {
           "start_ms": 268800,
-          "end_ms": 380000,
+          "end_ms": 359000,
           "lamps": [
             "L16",
             "L17",
@@ -1402,7 +1402,7 @@
           "acceleration_power": 1.4
         },
         "simultaneous_strobe": {
-          "start_ms": 380000,
+          "start_ms": 359000,
           "end_ms": 407500,
           "lamps": [
             "L9",
@@ -1419,9 +1419,20 @@
           "h": 28,
           "s": 0.92,
           "brillo_on": 255,
-          "brillo_off": 8,
-          "on_ms": 180,
-          "off_ms": 120
+          "brillo_off": 48,
+          "on_ms": 110,
+          "off_ms": 50,
+          "rhythm_burst_ms": 500,
+          "rhythm_accent_ms": 180,
+          "rhythm_peaks_ms": [
+            398720,
+            399920,
+            401120,
+            402320,
+            403520,
+            404720,
+            405920
+          ]
         },
         "final_fire": {
           "start_ms": 407500,
@@ -1456,7 +1467,7 @@
         }
       },
       "from_bank": "0C-M3-Lucha_pieles",
-      "bank_description": "Tercer momento de la introducción, sincronizado con intro_lucha_pieles.wav (09:04). La onda espacial termina en 06:20 y da paso a un estrobo simultáneo visible de 180/120 ms hasta el impacto de 06:47.500. Desde allí todas las lámparas conservan C-H002-S079 y producen un fuego tenue entre I008 e I024 hasta el final. L8 permanece apagada.",
+      "bank_description": "Tercer momento de la introducción, sincronizado con intro_lucha_pieles.wav (09:04). La onda espacial termina en 05:59 y da paso a un estrobo de alta presencia en C-H028-S092, con 110 ms a I255 y sólo 50 ms a I048. Desde 06:38.720, siete acentos sostienen el máximo durante 180 ms y refuerzan el ritmo sin interrumpir el estrobo antes del impacto de 06:47.500. Desde allí todas las lámparas conservan C-H002-S079 y producen un fuego tenue entre I008 e I024 hasta el final. L8 permanece apagada.",
       "updated_at": "2026-11-14T11:20:00"
     },
     "0-Blackout": {
@@ -3149,6 +3160,10 @@
             "brillo": 8
           }
         },
+        "opening_initial_lamps": [
+          "L15",
+          "L17"
+        ],
         "warm_color": {
           "temp": 22,
           "brillo": 255,
@@ -3162,7 +3177,8 @@
             "start_brightness": 8,
             "lamps": [
               "L14",
-              "L15"
+              "L15",
+              "L17"
             ]
           },
           {
@@ -3177,8 +3193,7 @@
             "at_ms": 20000,
             "fade_ms": 5000,
             "lamps": [
-              "L12",
-              "L17"
+              "L12"
             ]
           },
           {
@@ -3309,12 +3324,16 @@
           "tick_ms": 80,
           "heartbeat": {
             "lamp": "L8",
-            "h": 5,
-            "s": 0.51,
+            "start_ms": 140000,
+            "end_ms": 238500,
+            "h": 13,
+            "s": 0.9,
             "brillo_min": 8,
+            "brillo_max_start": 150,
             "brillo_max": 255,
-            "period_ms": 1050,
-            "second_peak_factor": 0.9
+            "period_start_ms": 1100,
+            "period_ms": 520,
+            "second_peak_factor": 0.88
           }
         },
         "thunder": {
@@ -3541,8 +3560,8 @@
         }
       },
       "from_bank": "6C-M1-Colapso_de_Vicente",
-      "bank_description": "Colapso de Vicente sincronizado con cuadro6.wav. El rectángulo cálido crece hasta 00:51, atraviesa rabia, calma de saxofón y pulsos de colapso. Desde 03:51 L13, L14 y L15 respiran en violeta mientras L8 late intensamente tras el susto. A las 03:59.300 aparecen dos anticipos en blanco frío nativo; el golpe principal a I255 coincide exactamente con el trueno de 04:00 y deja réplicas hasta 04:04. Luego se abre una ventana de interpretación manual con Sostener MIDI y, desde 05:05, el espacio renace. Entre 06:56 y 08:06.700 la onda alterna cinco lámparas C-H155-S067 con cinco en blanco cálido. Después quedan únicamente L18, L17, L12 y L13 en B-T000-I255, y el trueno se repite a 09:51.580 y 10:00. Desde 10:04.700 hasta 11:06 se suman L9, L10, L11, L14, L15 y L16 en C-H199-S096-I180, manteniendo las cuatro cálidas y L8 apagada.",
-      "updated_at": "2026-10-16T00:00:00"
+      "bank_description": "Colapso de Vicente sincronizado con cuadro6.wav. En la apertura L15 y L17 conservan los dos azules finales de la escena anterior y pasan al cálido junto con L14. L11 vuelve a incorporarse más adelante junto con L18. Desde 02:20 L8 representa el corazón del títere mediante un doble latido rojo-anaranjado que aumenta progresivamente en brillo y frecuencia hasta apagarse exactamente en 03:58.500. El rectángulo cálido atraviesa rabia, calma de saxofón y pulsos de colapso. A las 03:59.300 aparecen dos anticipos en blanco frío nativo; el golpe principal a I255 coincide exactamente con el trueno de 04:00 y deja réplicas hasta 04:04. Luego se abre una ventana de interpretación manual con Sostener MIDI y, desde 05:05, el espacio renace. Entre 06:56 y 08:06.700 la onda alterna cinco lámparas C-H155-S067 con cinco en blanco cálido. Después quedan únicamente L18, L17, L12 y L13 en B-T000-I255, y el trueno se repite a 09:51.580 y 10:00. Desde 10:04.700 hasta 11:06 se suman L9, L10, L11, L14, L15 y L16 en C-H199-S096-I180, manteniendo las cuatro cálidas y L8 apagada.",
+      "updated_at": "2026-11-17T00:00:00"
     },
     "7C-M1-Cenando_pez": {
       "tipo": "escena_luces",
@@ -4643,6 +4662,16 @@
           "preview_h": 34,
           "preview_s": 0.27
         },
+        "puppet_breath": {
+          "lamp": "L8",
+          "start_ms": 216000,
+          "end_ms": 245000,
+          "h": 190,
+          "s": 0.98,
+          "brillo_max": 255,
+          "brillo_min": 48,
+          "period_ms": 8000
+        },
         "isolation_lamp": "L14",
         "isolation_color": {
           "temp": 14,
@@ -4764,6 +4793,49 @@
             "L15"
           ]
         },
+        "final_isolation": {
+          "start_ms": 500000,
+          "end_ms": 510000,
+          "keep_lamps": [
+            "L15",
+            "L17"
+          ],
+          "keep_brightness": 8,
+          "groups": [
+            {
+              "at_ms": 500000,
+              "fade_ms": 4000,
+              "lamps": [
+                "L16",
+                "L9"
+              ]
+            },
+            {
+              "at_ms": 502000,
+              "fade_ms": 4000,
+              "lamps": [
+                "L14",
+                "L11"
+              ]
+            },
+            {
+              "at_ms": 504000,
+              "fade_ms": 4000,
+              "lamps": [
+                "L18",
+                "L13"
+              ]
+            },
+            {
+              "at_ms": 506000,
+              "fade_ms": 4000,
+              "lamps": [
+                "L10",
+                "L12"
+              ]
+            }
+          ]
+        },
         "initial_source_scene": "4C-M1-Maria_en_su_jardin",
         "initial_color": {
           "h": 16,
@@ -4816,9 +4888,9 @@
         ]
       },
       "created_at": "2026-09-05T00:00:00",
-      "updated_at": "2026-10-03T00:00:00",
+      "updated_at": "2026-11-18T00:00:00",
       "from_bank": "5C-M1-Separación_Vicente_Maria",
-      "bank_description": "Separación progresiva de Vicente y María. Tras la danza y el cálido, una marea visible de cian I255 y azul profundo I215 recorre el rectángulo entre 07:00 y 08:00; luego cada lámpara conserva su estado y desciende hasta I008 a las 08:30.",
+      "bank_description": "Separación progresiva de Vicente y María. Entre 03:36 y 04:05, L8 respira lentamente en cian brillante C-H190-S098-I255 y pierde intensidad hasta apagarse. Tras la danza y el cálido, una marea visible de cian I255 y azul profundo I215 recorre el rectángulo entre 07:00 y 08:00. La intensidad desciende desde 08:00 y los últimos 10 segundos apagan cuatro parejas alternadas alrededor del rectángulo. Sólo L15 y L17 quedan en sus azules a I008 para enlazar con 6C-M1.",
       "192.168.0.109": {
         "state": "on",
         "modo": "white",
