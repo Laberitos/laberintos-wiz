@@ -27,8 +27,8 @@ class LuchaPielesTimelineTests(unittest.TestCase):
         for scene in self.scenes:
             wave = scene["perimeter_wave"]
             strobe = scene["simultaneous_strobe"]
-            self.assertEqual(wave["end_ms"], 380000)
-            self.assertEqual(strobe["start_ms"], 380000)
+            self.assertEqual(wave["end_ms"], 359000)
+            self.assertEqual(strobe["start_ms"], 359000)
             self.assertEqual(wave["end_ms"], strobe["start_ms"])
 
     def test_wave_remains_spatial_before_strobe(self):
@@ -50,9 +50,16 @@ class LuchaPielesTimelineTests(unittest.TestCase):
         for scene in self.scenes:
             strobe = scene["simultaneous_strobe"]
             self.assertEqual(strobe["brillo_on"], 255)
-            self.assertEqual(strobe["brillo_off"], 8)
-            self.assertEqual(strobe["on_ms"], 180)
-            self.assertEqual(strobe["off_ms"], 120)
+            self.assertEqual(strobe["brillo_off"], 48)
+            self.assertEqual(strobe["on_ms"], 110)
+            self.assertEqual(strobe["off_ms"], 50)
+            self.assertEqual((strobe["h"], strobe["s"]), (28, 0.92))
+            self.assertEqual(strobe["rhythm_burst_ms"], 500)
+            self.assertEqual(strobe["rhythm_accent_ms"], 180)
+            self.assertEqual(
+                strobe["rhythm_peaks_ms"],
+                [398720, 399920, 401120, 402320, 403520, 404720, 405920],
+            )
 
     def test_final_fire_stays_low_and_keeps_color(self):
         for scene in self.scenes:
