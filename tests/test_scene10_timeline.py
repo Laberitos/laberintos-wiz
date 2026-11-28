@@ -33,25 +33,29 @@ class Scene10TimelineTests(unittest.TestCase):
 
     def test_underwater_palette_and_final_fades(self):
         steps = self.active_scene["steps"]
-        at_320 = [step for step in steps if step["at_ms"] == 200000]
-        self.assertEqual(len(at_320), 2)
+        at_320 = {step["mode"]: step["lamps"] for step in steps if step["at_ms"] == 200000}
         self.assertEqual(
-            next(step for step in at_320 if step["mode"] == "colour")["lamps"],
-            ["L9", "L10", "L11", "L12", "L13", "L14", "L15", "L16"],
+            at_320,
+            {
+                "colour": ["L9", "L10", "L11", "L12", "L13", "L14", "L15", "L16"],
+                "white": ["L18"],
+                "off": ["L17"],
+            },
         )
-        self.assertEqual(
-            next(step for step in at_320 if step["mode"] == "white")["lamps"],
-            ["L17", "L18"],
-        )
+
+        warm_steps = [step for step in steps if step["mode"] == "white" and step["at_ms"] >= 200000]
+        self.assertEqual({step["color"]["temp"] for step in warm_steps}, {4})
 
         fades = {
             (step["at_ms"], tuple(step["lamps"])): step["fade_ms"]
             for step in steps
             if step["at_ms"] >= 274000 and step["fade_ms"] > 0
         }
-        self.assertEqual(fades[(274000, ("L14", "L16"))], 10000)
-        self.assertEqual(fades[(284000, ("L17", "L18"))], 10000)
-        self.assertEqual(fades[(294000, ("L8",))], 10000)
+        self.assertEqual(fades, {
+            (274000, ("L14", "L17")): 10000,
+            (284000, ("L18",)): 10000,
+            (294000, ("L8",)): 10000,
+        })
         self.assertEqual(self.active_scene["duration_ms"], 304000)
 
 

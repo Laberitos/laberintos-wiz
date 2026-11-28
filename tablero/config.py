@@ -1,6 +1,8 @@
 import json
 import os
 
+from tablero.virtual_lamps import SIMULATION_MODE
+
 
 def get_root_path():
     return os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -130,6 +132,46 @@ def save_lamp_names(lamp_names, filename="lamp_names.json"):
         json.dump(lamp_names, file, ensure_ascii=False, indent=2)
 
 
+def load_virtual_lamps_config():
+    config = load_lamps_config("lamps_config.example.json") or {"version": 1, "lamparas": []}
+    try:
+        with open(_root_file("espacio_laberintos.json"), encoding="utf-8") as file:
+            placements = json.load(file).get("placements", {})
+    except (OSError, ValueError, AttributeError):
+        placements = {}
+    if not isinstance(placements, dict):
+        return config
+
+    lamps = config["lamparas"]
+    known_ids = {lamp["id_escenico"] for lamp in lamps}
+    used_ips = {lamp["ip"] for lamp in lamps}
+    next_order = max((lamp["orden"] for lamp in lamps), default=0) + 1
+    available_ips = (f"192.0.2.{n}" for n in range(1, 255) if f"192.0.2.{n}" not in used_ips)
+    for lamp_id in placements:
+        if lamp_id in known_ids:
+            continue
+        ip = next(available_ips, None)
+        if ip is None:
+            break
+        lamps.append({
+            "ip": ip,
+            "id_escenico": lamp_id,
+            "alias": lamp_id,
+            "grupo_default": "sin_grupo",
+            "activa": True,
+            "orden": next_order,
+        })
+        next_order += 1
+    return config
+
+
 LAMPS_CONFIG = load_lamps_config()
-LAMP_IPS = load_lamp_ips()
-lamp_names = load_lamp_names(LAMP_IPS)
+VIRTUAL_FIXTURES_ONLY = SIMULATION_MODE and not (LAMPS_CONFIG and LAMPS_CONFIG["lamparas"])
+if SIMULATION_MODE:
+    if VIRTUAL_FIXTURES_ONLY:
+        LAMPS_CONFIG = load_virtual_lamps_config()
+    LAMP_IPS = [lamp["ip"] for lamp in LAMPS_CONFIG["lamparas"]]
+    lamp_names = {lamp["ip"]: lamp["alias"] for lamp in LAMPS_CONFIG["lamparas"]}
+else:
+    LAMP_IPS = load_lamp_ips()
+    lamp_names = load_lamp_names(LAMP_IPS)

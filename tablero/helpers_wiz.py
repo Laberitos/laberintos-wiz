@@ -2,6 +2,7 @@
 from pywizlight import wizlight, PilotBuilder
 import colorsys
 import asyncio
+from tablero.virtual_lamps import SIMULATION_MODE, virtual_stage
 
 
 #VARIABLES GLOBALES
@@ -16,6 +17,8 @@ WIZ_POOL = {}
 
 def get_wiz(ip: str):
     """Devuelve una instancia persistente por IP, evitando crear wizlight(ip) repetidos."""
+    if SIMULATION_MODE:
+        return virtual_stage.lamp(ip)
     
     if ip not in WIZ_POOL:
         WIZ_POOL[ip] = wizlight(ip)

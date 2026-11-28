@@ -4,6 +4,8 @@ import select
 import socket
 import time
 
+from tablero.virtual_lamps import SIMULATION_MODE, virtual_stage
+
 
 WIZ_UDP_PORT = 38899
 DEFAULT_PROBE_TIMEOUT = 4.2
@@ -60,6 +62,11 @@ def probe_known_lamps(
 ):
     """Consulta getPilot por UDP sin cambiar el estado de ninguna lámpara."""
     ips = list(dict.fromkeys(str(ip).strip() for ip in lamp_ips if str(ip).strip()))
+    if SIMULATION_MODE:
+        return {
+            ip: {"online": True, "info": pilot_result_to_info(virtual_stage.read(ip))}
+            for ip in ips
+        }
     results = {
         ip: {"online": False, "info": None}
         for ip in ips
