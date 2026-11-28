@@ -7,11 +7,13 @@ import colorsys
 import asyncio
 import os
 import subprocess
+import sys
 from pywizlight import wizlight, PilotBuilder
 from tablero.real_colorwheel import RealColorWheel, WhiteTempWheel
 from tablero.config import (
     LAMP_IPS,
     LAMPS_CONFIG,
+    VIRTUAL_FIXTURES_ONLY,
     lamp_names as CONFIG_LAMP_NAMES,
     load_lamps_config,
     save_lamps_config,
@@ -41,9 +43,127 @@ from tablero.scene_timing import (
     get_scene_timing,
 )
 from tablero.lamp_network import pilot_result_to_info, probe_known_lamps
+from tablero.ableton_transport import AbletonTransport
+from tablero.rehearsal_clock import RehearsalClock
+from tablero.virtual_lamps import SIMULATION_FLAG, SIMULATION_MODE, virtual_stage
 
 bulb_states = {}
 midi_out = None
+rehearsal_clock = None
+btn_rehearsal_pause = None
+ableton_transport = None
+rehearsal_follows_ableton = False
+
+
+def get_scene_timeline():
+    if rehearsal_clock is not None:
+        return rehearsal_clock.now, rehearsal_clock.after
+    return time.monotonic, root.after
+
+
+def refresh_rehearsal_pause_button():
+    if btn_rehearsal_pause is None:
+        return
+    paused = rehearsal_clock is not None and rehearsal_clock.paused
+    pending = rehearsal_follows_ableton and ableton_transport.pending is not None
+    btn_rehearsal_pause.config(
+        text="Seguir" if paused else "Pausa",
+        state="normal" if rehearsal_clock is not None and not pending else "disabled",
+    )
+
+
+def close_rehearsal_clock():
+    global rehearsal_clock, rehearsal_follows_ableton
+    if rehearsal_clock is not None:
+        rehearsal_clock.close()
+        rehearsal_clock = None
+        rehearsal_follows_ableton = False
+        if ableton_transport is not None:
+            ableton_transport.cancel_request()
+        refresh_rehearsal_pause_button()
+
+
+def resume_paused_rehearsal(scene_name=None):
+    if rehearsal_clock is None:
+        return False
+    active_name = active_scene_runtime.get("name")
+    if scene_name is not None and scene_name != active_name:
+        return False
+    if rehearsal_follows_ableton and ableton_transport.pending is not None:
+        return True
+    if not rehearsal_clock.paused:
+        return False
+    if rehearsal_follows_ableton:
+        ableton_transport.request(playing=True)
+        refresh_rehearsal_pause_button()
+    else:
+        set_rehearsal_paused(False)
+    return True
+
+
+def set_rehearsal_paused(paused):
+    if rehearsal_clock is None or rehearsal_clock.paused == paused:
+        return
+    name = active_scene_runtime.get("name")
+    if paused:
+        rehearsal_clock.pause()
+        set_estado_escena(f"En pausa: {name}", "#ffcc66")
+    else:
+        rehearsal_clock.resume()
+        set_estado_escena(f"Ejecutando escena: {name}", "#ff4d4d")
+    refresh_rehearsal_pause_button()
+
+
+def toggle_rehearsal_pause():
+    if rehearsal_clock is None or resume_paused_rehearsal():
+        return
+    if rehearsal_follows_ableton:
+        ableton_transport.request(playing=False)
+    else:
+        set_rehearsal_paused(True)
+    refresh_rehearsal_pause_button()
+
+
+def on_ableton_transport_event(event, playing):
+    if not rehearsal_follows_ableton:
+        return
+    if event == "lost" or (event == "state" and not playing):
+        set_rehearsal_paused(True)
+    elif event == "confirmed":
+        set_rehearsal_paused(not playing)
+
+
+def toggle_ableton_rehearsal_link():
+    global rehearsal_follows_ableton
+    enabled = ableton_rehearsal_link_var.get()
+    if not enabled:
+        rehearsal_follows_ableton = False
+    ableton_transport.set_enabled(enabled)
+    refresh_rehearsal_pause_button()
+
+
+def poll_ableton_rehearsal_link():
+    if ableton_transport.enabled:
+        pending = ableton_transport.pending
+        ableton_transport.poll()
+        if pending != ableton_transport.pending:
+            refresh_rehearsal_pause_button()
+        detail = ableton_transport.message
+        if not detail and ableton_transport.playing is not None:
+            state = "En marcha" if ableton_transport.playing else "Detenido"
+            if (
+                rehearsal_follows_ableton and rehearsal_clock.paused
+                and ableton_transport.playing
+            ):
+                state = "Live en marcha; luces en pausa"
+            scope = "Vinculado" if rehearsal_follows_ableton else "Listo"
+            detail = f"{scope} | {state}"
+    else:
+        detail = "Sin vincular"
+    status = f"Ableton: {detail or 'Esperando respuesta'}"
+    if ableton_rehearsal_status.get() != status:
+        ableton_rehearsal_status.set(status)
+    root.after(35, poll_ableton_rehearsal_link)
 
 # ============================================================
 # SISTEMA ROBUSTO DE DETECCIÓN ONLINE/OFFLINE PARA LÁMPARAS WIZ
@@ -123,6 +243,8 @@ def is_scene_lamp_temporarily_off(ip):
 WIZ = {}
 
 def get_wiz(ip):
+    if SIMULATION_MODE:
+        return virtual_stage.lamp(ip)
     if ip not in WIZ:
         WIZ[ip] = wizlight(ip)
     return WIZ[ip]
@@ -135,6 +257,8 @@ semaforo_fades = asyncio.Semaphore(10)  # Solo 5 fades simultáneos, puedes ajus
 
 root = tk.Tk()
 root.title("🎛️ Control de Luces Proyecto Laberintos 2025 © Pallakí")
+if SIMULATION_MODE:
+    root.title("Laberintos | Simulacion")
 root.configure(bg="#181b1e")
 
 def ajustar_a_pantalla(root):
@@ -270,6 +394,15 @@ def get_lamp_id(ip):
     return get_lamp_config(ip).get("id_escenico", ip)
 
 
+REINFORCEMENT_FADERS = {54: "L19", 55: "L20"}
+support_fader_pending = {}
+# Keep manual fixtures in LAMP_IPS for discovery, the stage grid and direct controls.
+SCENE_LAMP_IPS = tuple(
+    ip for ip in LAMP_IPS
+    if str(get_lamp_id(ip)).strip().upper() not in REINFORCEMENT_FADERS.values()
+)
+
+
 def get_lamp_numeric_id(ip):
     text = str(get_lamp_id(ip))
     digits = "".join(ch for ch in text if ch.isdigit())
@@ -278,9 +411,9 @@ def get_lamp_numeric_id(ip):
     return 999999
 
 
-def get_sequence_ordered_lamp_ips():
+def get_sequence_ordered_lamp_ips(ips=None):
     return sorted(
-        LAMP_IPS,
+        LAMP_IPS if ips is None else ips,
         key=lambda ip: (get_lamp_numeric_id(ip), str(get_lamp_id(ip)), ip)
     )
 
@@ -555,7 +688,7 @@ def get_lamp_info(ip: str):
 
 
 # -- Estado de lámparas online/offline + ESTADO REAL --
-lamp_status = {}
+lamp_status = dict.fromkeys(LAMP_IPS, True) if SIMULATION_MODE else {}
 lamp_state = {}
 lamp_probe_queue = queue.Queue()
 lamp_refresh_guard = threading.Lock()
@@ -688,6 +821,8 @@ def refresh_lamp_status(reason="manual"):
     Consulta todas las IP conocidas en segundo plano. Nunca enciende ni apaga
     lámparas: solamente actualiza el estado de conexión y la información real.
     """
+    if SIMULATION_MODE:
+        return False
     with lamp_refresh_guard:
         if lamp_refresh_state["running"] or not lamp_refresh_state.get("active", False):
             return False
@@ -705,6 +840,8 @@ def refresh_lamp_status(reason="manual"):
 
 
 def start_lamp_status_monitor():
+    if SIMULATION_MODE:
+        return
     root.after(120, _drain_lamp_probe_queue)
     for delay in LAMP_STARTUP_REFRESH_DELAYS_MS:
         root.after(delay, lambda: refresh_lamp_status("inicio"))
@@ -866,7 +1003,8 @@ def send_off(ip):
 
 def update_name(ip, entry):
     lamp_names[ip] = entry.get()
-    save_lamp_names(lamp_names)
+    if not VIRTUAL_FIXTURES_ONLY:
+        save_lamp_names(lamp_names)
 
 
 def safe_brightness(val):
@@ -885,6 +1023,8 @@ def map_slider_to_wiz_temperature(slider_value):
 
 # === Estado de conexión de las lámparas ===
 def ip_online(ip):
+    if SIMULATION_MODE:
+        return ip in LAMP_IPS
     try:
         result = subprocess.run(["ping", "-n", "1", "-w", "100", ip], capture_output=True)
         return result.returncode == 0
@@ -927,6 +1067,18 @@ lamp_names.update(CONFIG_LAMP_NAMES)
 
 
 # 0 ------ FRAME PRINCIPAL
+if SIMULATION_MODE:
+    simulation_banner = tk.Frame(root, bg="#372c17")
+    simulation_banner.pack(fill="x")
+    tk.Label(simulation_banner, text="ENSAYO  |  Sin salida a l\u00e1mparas", bg="#372c17", fg="#ffcf78",
+             font=("Segoe UI", 10, "bold"), pady=5).pack(side="left", padx=16)
+    tk.Button(simulation_banner, text="Vista de escenario", command=lambda: show_simulation_view(),
+              bg="#514022", fg="#ffe3ae", relief="flat", padx=8).pack(side="right", padx=12)
+    ableton_transport = AbletonTransport(on_ableton_transport_event)
+    ableton_rehearsal_link_var = tk.BooleanVar(root, value=False)
+    ableton_rehearsal_status = tk.StringVar(root, value="Ableton: Sin vincular")
+    tk.Label(simulation_banner, textvariable=ableton_rehearsal_status, bg="#372c17",
+             fg="#e9d6ae", font=("Segoe UI", 9)).pack(side="right", padx=8)
 frame_main = tk.Frame(root, bg="#181b1e")
 frame_main.pack(fill="both", expand=True)
 
@@ -1261,7 +1413,7 @@ def clamp_int(value, min_value, max_value):
 
 
 def apply_effect_target_selection(target):
-    for ip in LAMP_IPS:
+    for ip in SCENE_LAMP_IPS:
         group = get_lamp_group(ip)
         should_select = (
             target == "seleccion"
@@ -1285,7 +1437,7 @@ def toggle_respiracion():
         btn_respiracion.config(text="Detener", bg="#ef5350")
         efecto_respiracion(
             send_lamp_color_safe,
-            LAMP_IPS,
+            SCENE_LAMP_IPS,
             panels,
             selected_devices,
             lamp_status,   # ← PASAMOS lamp_status
@@ -1333,7 +1485,7 @@ def toggle_transicion_color():
 
         efecto_transicion_color(
             send_lamp_color_safe,
-            LAMP_IPS,
+            SCENE_LAMP_IPS,
             panels,
             selected_devices,
             lamp_status,
@@ -1371,7 +1523,7 @@ def toggle_secuencia():
         btn_secuencia.config(text="Detener", bg="#ef5350")
         efecto_secuencia(
             send_lamp_color_safe,
-            get_sequence_ordered_lamp_ips(),
+            get_sequence_ordered_lamp_ips(SCENE_LAMP_IPS),
             panels,
             selected_devices,
             lamp_status,
@@ -1405,7 +1557,7 @@ secuencia_on_runtime = {"ips": None, "scene_data": None, "on_finish": None}
 
 def build_sequence_destination_values(scene_data):
     valores_destino = {}
-    for ip in LAMP_IPS:
+    for ip in SCENE_LAMP_IPS:
         if ip not in scene_data:
             continue
 
@@ -1445,7 +1597,7 @@ def toggle_secuencia_on():
 
         secuencia_on(
             send_lamp_color=send_lamp_color_safe,
-            LAMP_IPS=LAMP_IPS,
+            LAMP_IPS=SCENE_LAMP_IPS,
             panels=panels,
             selected_devices=selected_devices,
             lamp_status=lamp_status,
@@ -1539,7 +1691,7 @@ def toggle_secuencia_on_overlay():
                 finish_cb()
 
         secuencia_on_overlay(
-            LAMP_IPS,
+            SCENE_LAMP_IPS,
             panels,
             selected_devices,
             lamp_status,
@@ -1579,7 +1731,7 @@ def toggle_secuencia_off():
         btn_secuencia_off.config(text="Detener", bg="#ef5350")
         secuencia_off(
             send_lamp_color_safe,
-            LAMP_IPS,
+            SCENE_LAMP_IPS,
             panels,
             selected_devices,
             lamp_status,
@@ -1649,7 +1801,7 @@ def toggle_secuencia_off_overlay():
 
         secuencia_off_overlay(
             send_lamp_color_safe,
-            LAMP_IPS,
+            SCENE_LAMP_IPS,
             panels,
             selected_devices,
             lamp_status,
@@ -1688,7 +1840,7 @@ def toggle_parpadeo():
         params = effect_param_vars["parpadeo"]
         btn_parpadeo.config(text="Detener", bg="#ef5350")
         parpadeo(
-            LAMP_IPS,
+            SCENE_LAMP_IPS,
             panels,
             selected_devices,
             lamp_status,
@@ -1722,7 +1874,7 @@ def toggle_estrobo():
         efecto_estrobo(
             send_lamp_color_safe,
             send_off,
-            LAMP_IPS,
+            SCENE_LAMP_IPS,
             panels,
             selected_devices,
             estrobo_var,
@@ -1755,7 +1907,7 @@ def toggle_estrobo_udp():
     if estrobo_udp_var.get():
         params = effect_param_vars["estrobo_udp"]
         estrobo_udp(
-            LAMP_IPS,
+            SCENE_LAMP_IPS,
             selected_devices,
             lamp_status,
             estrobo_udp_var,
@@ -1789,7 +1941,7 @@ def toggle_fuego():
         btn_fuego.config(text="Detener", bg="#ef5350")
         efecto_fuego_wiz(
             send_lamp_color_safe,
-            LAMP_IPS,
+            SCENE_LAMP_IPS,
             panels,
             selected_devices,
             fuego_var,
@@ -1818,7 +1970,7 @@ def toggle_mar():
         btn_mar.config(text="Detener", bg="#ef5350")
         efecto_mar_wiz(
             send_lamp_color_safe,
-            LAMP_IPS,
+            SCENE_LAMP_IPS,
             panels,
             selected_devices,
             mar_var,
@@ -1845,7 +1997,7 @@ def toggle_arcoiris():
         btn_arcoiris.config(text="Detener", bg="#ef5350")
         efecto_arcoiris_wiz(
             send_lamp_color_safe,
-            LAMP_IPS,
+            SCENE_LAMP_IPS,
             panels,
             selected_devices,
             arcoiris_var,
@@ -1873,7 +2025,7 @@ def toggle_vela():
         btn_vela.config(text="Detener", bg="#ef5350")
         efecto_vela_wiz(
             send_lamp_color_safe,
-            LAMP_IPS,
+            SCENE_LAMP_IPS,
             panels,
             selected_devices,
             vela_var,
@@ -1942,7 +2094,7 @@ def toggle_atardecer():
         btn_atardecer.config(text="Detener", bg="#ef5350")
         efecto_atardecer_wiz(
             send_lamp_color_safe,
-            LAMP_IPS,
+            SCENE_LAMP_IPS,
             panels,
             selected_devices,
             atardecer_var,
@@ -1970,7 +2122,7 @@ def toggle_desfase():
         btn_desfase.config(text="Detener", bg="#ef5350")
         efecto_desfasado_wiz(
             send_lamp_color_safe,
-            LAMP_IPS,
+            SCENE_LAMP_IPS,
             panels,
             selected_devices,
             desfase_var,
@@ -1997,7 +2149,7 @@ def toggle_latido():
         btn_latido.config(text="Detener", bg="#ef5350")
         efecto_latido_wiz(
             send_lamp_color_safe,
-            LAMP_IPS,
+            SCENE_LAMP_IPS,
             panels,
             selected_devices,
             latido_var,
@@ -2037,7 +2189,7 @@ def toggle_intercambio():
 
         efecto_intercambio_colores(
             send_lamp_color_safe,
-            LAMP_IPS,
+            SCENE_LAMP_IPS,
             panels,
             selected_devices,
             lamp_status,
@@ -2286,10 +2438,10 @@ def start_effect_test_timer(effect_name, seconds):
 def selected_effect_target_ips():
     target = effect_target_var.get()
     if target == "todas":
-        return [ip for ip in LAMP_IPS]
+        return [ip for ip in SCENE_LAMP_IPS]
     if target in ("efectos", "atmosfera"):
-        return [ip for ip in LAMP_IPS if get_lamp_group(ip) == target]
-    return [ip for ip in LAMP_IPS if selected_devices[ip].get()]
+        return [ip for ip in SCENE_LAMP_IPS if get_lamp_group(ip) == target]
+    return [ip for ip in SCENE_LAMP_IPS if selected_devices[ip].get()]
 
 
 def panel_state_for_sequence_test(ip):
@@ -2474,7 +2626,7 @@ def build_effect_target_snapshot(target_mode):
 
     selected_lamps = [
         get_lamp_id(ip)
-        for ip in LAMP_IPS
+        for ip in SCENE_LAMP_IPS
         if selected_devices[ip].get()
     ]
     return {"mode": "lamps", "lamps": selected_lamps}
@@ -2552,7 +2704,7 @@ def build_scene_save_selected_devices():
 
     return {
         ip: BoolSnapshot(in_save_scope(ip))
-        for ip in LAMP_IPS
+        for ip in SCENE_LAMP_IPS
     }
 
 
@@ -2577,14 +2729,14 @@ def apply_scene_effect_target(scene_data):
         apply_effect_target_selection("todas")
     elif mode == "lamps":
         lamp_ids = set(target.get("lamps", []))
-        for ip in LAMP_IPS:
+        for ip in SCENE_LAMP_IPS:
             selected_devices[ip].set(get_lamp_id(ip) in lamp_ids)
 
 
 def estimate_sequence_effect_seconds(scene_data, effect_name, target_ips):
     params = scene_data.get("effects", {}).get("_params", {}).get(effect_name, {})
     if target_ips is None:
-        ips = [ip for ip in LAMP_IPS if selected_devices[ip].get()]
+        ips = [ip for ip in SCENE_LAMP_IPS if selected_devices[ip].get()]
     else:
         ips = list(target_ips)
     count = sum(1 for ip in ips if lamp_status.get(ip, True))
@@ -2717,6 +2869,8 @@ def apply_scene_effects_for_execution(scene_data, scene_token=None, scene_name=N
 
 def open_lamp_config_panel():
     global lamp_config_window
+    if SIMULATION_MODE:
+        return
 
     if lamp_config_window and lamp_config_window.winfo_exists():
         lamp_config_window.lift()
@@ -5662,8 +5816,10 @@ file_menu.add_command(label="Salir", command=lambda: on_app_close())
 app_menu.add_cascade(label="Archivo", menu=file_menu)
 
 config_menu = tk.Menu(app_menu, tearoff=0)
-config_menu.add_command(label="Lamparas y grupos", command=open_lamp_config_panel)
-config_menu.add_command(label="Refrescar estado de lamparas", command=refresh_lamp_status)
+config_menu.add_command(label="Lamparas y grupos", command=open_lamp_config_panel,
+                        state="disabled" if SIMULATION_MODE else "normal")
+config_menu.add_command(label="Refrescar estado de lamparas", command=refresh_lamp_status,
+                        state="disabled" if SIMULATION_MODE else "normal")
 app_menu.add_cascade(label="Configuracion", menu=config_menu)
 
 effects_menu = tk.Menu(app_menu, tearoff=0)
@@ -5684,6 +5840,18 @@ sound_menu.add_command(label="Modulo de sonido", command=open_sound_panel)
 sound_menu.add_command(label="Probar sonido ahora", command=test_sound_now)
 sound_menu.add_command(label="Detener sonido", command=stop_sound_module)
 app_menu.add_cascade(label="Sonido", menu=sound_menu)
+
+simulation_menu = tk.Menu(app_menu, tearoff=0)
+if SIMULATION_MODE:
+    simulation_menu.add_command(label="Vista de escenario", command=lambda: show_simulation_view())
+    simulation_menu.add_command(label="Controles de l\u00e1mparas", command=lambda: show_lamp_controls())
+    simulation_menu.add_checkbutton(label="Vincular transporte de Ableton",
+                                    variable=ableton_rehearsal_link_var, command=toggle_ableton_rehearsal_link)
+    simulation_menu.add_separator()
+    simulation_menu.add_command(label="Reabrir en modo Real...", command=lambda: restart_for_simulation(False))
+else:
+    simulation_menu.add_command(label="Reabrir en modo Ensayo...", command=lambda: restart_for_simulation(True))
+app_menu.add_cascade(label="Simulaci\u00f3n", menu=simulation_menu)
 root.config(menu=app_menu)
 
 maestro_hsv = {"h": 0, "s": 1}
@@ -5885,6 +6053,7 @@ frame_bottom = tk.Frame(frame_left, bg="#181b1e")
 frame_bottom.pack(fill="x", pady=18)
 
 def apagar_todo():
+    support_fader_pending.clear()
     ips = [ip for ip in LAMP_IPS if lamp_status.get(ip, True)]
     async def apagar_lamps():
         tasks = [get_wiz(ip).turn_off() for ip in ips]
@@ -6494,6 +6663,8 @@ def aplicar_maestro():
 
 def apagar_todo():
     ips = get_ips_by_scope()
+    for ip in ips:
+        support_fader_pending.pop(get_lamp_id(ip), None)
     claim_lamps_for_manual_control(ips)
     for ip in ips:
         selected_devices[ip].set(False)
@@ -6713,6 +6884,45 @@ frame_lamps_window = canvas_lamps.create_window((0, 0), window=frame_lamps, anch
 frame_lamps.grid_columnconfigure(0, weight=1)
 frame_lamps.bind("<Configure>", lambda event: canvas_lamps.configure(scrollregion=canvas_lamps.bbox("all")))
 canvas_lamps.bind("<Configure>", lambda event: canvas_lamps.itemconfigure(frame_lamps_window, width=event.width))
+
+simulation_view = None
+
+
+def get_simulation_layout():
+    placements = espacio_laberintos_data["placements"]
+    fixtures = []
+    for ip in get_sequence_ordered_lamp_ips():
+        name = str(get_lamp_id(ip))
+        placement = placements.get(name)
+        position = (placement["row"], placement["col"]) if placement is not None else None
+        fixtures.append(Fixture(name, ip, position))
+    return espacio_laberintos_data["rows"], espacio_laberintos_data["cols"], tuple(fixtures)
+
+
+def show_simulation_view():
+    global simulation_view
+    if not SIMULATION_MODE:
+        return
+    if simulation_view is None:
+        simulation_view = StagePreview(
+            frame_center, get_simulation_layout, virtual_stage.snapshot, show_lamp_controls,
+        )
+    canvas_lamps.grid_remove()
+    scroll_lamps.grid_remove()
+    simulation_view.grid(row=0, column=0, columnspan=2, sticky="nsew")
+    simulation_view.start()
+
+
+def show_lamp_controls():
+    if simulation_view is not None:
+        simulation_view.stop()
+        simulation_view.grid_remove()
+    canvas_lamps.grid()
+    scroll_lamps.grid()
+
+
+if SIMULATION_MODE:
+    from tablero.stage_preview import Fixture, StagePreview
 
 espacio_laberintos_data = load_espacio_laberintos()
 espacio_selected_lamp = {"id": None}
@@ -6948,7 +7158,7 @@ def resolve_scripted_scene_target_ips(scene_data):
 
     collect_lamp_lists(scripted)
     target_ips = set()
-    for ip in LAMP_IPS:
+    for ip in SCENE_LAMP_IPS:
         candidate = str(get_lamp_id(ip)).strip().upper()
         candidate = candidate if candidate.startswith("L") else f"L{candidate}"
         if candidate in lamp_ids:
@@ -6981,7 +7191,7 @@ def set_active_scene_runtime(name=None, scene_data=None):
             target_ips = resolve_scripted_scene_target_ips(scene_data)
         if not target_ips:
             target_ips = {
-                ip for ip in LAMP_IPS
+                ip for ip in SCENE_LAMP_IPS
                 if ip in scene_data
                 and scene_data[ip].get("state", "off") == "on"
                 and safe_brightness(scene_data[ip].get("brillo", 0)) > 0
@@ -7540,14 +7750,21 @@ def espacio_midi_send_current_color(ip, brightness, selected_state=None):
     sync_espacio_laberintos_current_state(ip)
 
 
-def get_espacio_midi_flower_overlay_state(ip, now=None):
+def get_espacio_midi_flower_overlay_state(ip, now=None, base_state=None):
     state = espacio_midi_flower_states.get(ip)
     if not state:
         return None
-    now = time.monotonic() if now is None else now
-    elapsed_ms = max(0, int((now - state["started_at"]) * 1000))
+    scene_start_ms = state.get("scene_start_ms")
+    if scene_start_ms is None:
+        now = time.monotonic() if now is None else now
+        elapsed_ms = max(0, int((now - state["started_at"]) * 1000))
+    else:
+        elapsed_ms = max(0, active_scene_runtime["elapsed_ms"] - scene_start_ms)
     duration_ms = max(1, int(state.get("duration_ms", ESPACIO_MIDI_FLOWER_DURATION_MS)))
     if elapsed_ms >= duration_ms:
+        if scene_start_ms is not None:
+            espacio_midi_flower_states.pop(ip, None)
+            return None
         state["complete"] = True
         target_h, target_s, target_b = state.get(
             "to_color",
@@ -7577,6 +7794,12 @@ def get_espacio_midi_flower_overlay_state(ip, now=None):
         "temp": 4000,
     }
     brightness = interpolate_value(float(from_b), float(to_b), eased)
+    if scene_start_ms is not None and base_state is not None and progress > 0.5:
+        base_step, base_brightness = base_state
+        blend = ease_in_out_sine(2.0 * progress - 1.0)
+        overlay_step["h"] = interpolate_hue(overlay_step["h"], base_step["h"], blend)
+        overlay_step["s"] = interpolate_value(overlay_step["s"], base_step["s"], blend)
+        brightness = interpolate_value(brightness, base_brightness, blend)
     return overlay_step, brightness
 
 
@@ -7658,6 +7881,14 @@ def active_scene_allows_flower_sink():
     return start_ms <= elapsed_ms < end_ms
 
 
+def show_flower_sink_window():
+    window = get_active_flower_sink_window()
+    scripted = active_scene_runtime["data"].get("scripted_scene") or {}
+    start = format_scene_elapsed(int(window.get("start_ms", 0)) / 1000)
+    end = format_scene_elapsed(int(window.get("end_ms", scripted.get("duration_ms", 0))) / 1000)
+    espacio_status_var.set(f"Lilas al mar: disponible entre {start} y {end}.")
+
+
 def flower_color_tuple(value, fallback):
     if isinstance(value, dict):
         return (
@@ -7711,9 +7942,7 @@ def start_espacio_midi_flower_sink(
     if ip not in panels:
         return False
     if not active_scene_allows_flower_sink():
-        espacio_status_var.set(
-            "Flor al mar esta disponible en esta escena entre 03:30 y 05:12."
-        )
+        show_flower_sink_window()
         return False
     duration_ms = max(1000, int(duration_ms))
     from_color = flower_color_tuple(
@@ -7732,6 +7961,15 @@ def start_espacio_midi_flower_sink(
         "from_color": from_color,
         "to_color": to_color,
     }
+    window = get_active_flower_sink_window()
+    return_to_scene_from_ms = window.get("return_to_scene_from_ms")
+    elapsed_ms = active_scene_runtime.get("elapsed_ms", 0)
+    if return_to_scene_from_ms is not None and elapsed_ms + duration_ms > return_to_scene_from_ms:
+        scripted = active_scene_runtime["data"]["scripted_scene"]
+        remaining_ms = max(1, int(scripted["duration_ms"]) - elapsed_ms)
+        espacio_midi_flower_states[ip].update(
+            scene_start_ms=elapsed_ms, duration_ms=min(duration_ms, remaining_ms),
+        )
     if note is not None:
         midi_led(int(note), 63)
 
@@ -7769,16 +8007,14 @@ def start_espacio_midi_flower_sink(
 
 def trigger_all_espacio_midi_flower_sink(stage=1):
     if not active_scene_allows_flower_sink():
-        espacio_status_var.set(
-            "Flores al mar esta disponible en esta escena entre 03:30 y 05:12."
-        )
+        show_flower_sink_window()
         return False
     moment = get_espacio_midi_flower_moment(stage)
     duration_ms = int(moment["duration_ms"])
     from_color = moment["from_color"]
     to_color = moment["to_color"]
     ips = []
-    for ip in get_sequence_ordered_lamp_ips():
+    for ip in get_sequence_ordered_lamp_ips(SCENE_LAMP_IPS):
         lamp_id = str(get_lamp_id(ip)).strip().upper()
         lamp_id = lamp_id if lamp_id.startswith("L") else f"L{lamp_id}"
         if lamp_id == "L8" or not is_espacio_lamp_connected(ip):
@@ -7801,6 +8037,13 @@ def trigger_all_espacio_midi_flower_sink(stage=1):
         )
 
     action = moment["action"]
+    late_trigger = False
+    for ip in ips:
+        state = espacio_midi_flower_states.get(ip, {})
+        if "scene_start_ms" in state:
+            late_trigger = True
+            duration_ms = state["duration_ms"]
+            break
     note = get_midi_note(action)
     if note is not None:
         midi_led(note, 63)
@@ -7813,10 +8056,8 @@ def trigger_all_espacio_midi_flower_sink(stage=1):
             restore_trigger_led,
         )
 
-    espacio_status_var.set(
-        f"Lilas al mar {int(stage)} ({moment['label']}): {len(ips)} lamparas, "
-        f"excepto L8, regresan al azul en {duration_ms / 1000:g} segundos."
-    )
+    detail = "vuelven al cierre de escena." if late_trigger else f"regresan al azul en {duration_ms / 1000:g} segundos."
+    espacio_status_var.set(f"Lilas al mar {int(stage)} ({moment['label']}): {len(ips)} lamparas, excepto L8; {detail}")
     return True
 
 
@@ -9235,7 +9476,7 @@ def on_guardar_escena():
         nombre,
         fade_in_val,
         fade_out_val,
-        LAMP_IPS,
+        SCENE_LAMP_IPS,
         panels,
         save_selected_devices,
         effects_state,
@@ -9438,7 +9679,7 @@ def mostrar_estado_escena_en_paneles(nombre_escena, actualizar_seleccion=True):
                 if lamp_ip:
                     involved.add(lamp_ip)
 
-        for lamp_ip in LAMP_IPS:
+        for lamp_ip in SCENE_LAMP_IPS:
             estado, has_state = estado_escena_para_ip(lamp_ip)
             if not has_state:
                 continue
@@ -9455,7 +9696,7 @@ def mostrar_estado_escena_en_paneles(nombre_escena, actualizar_seleccion=True):
         for panel in panels.values():
             panel.scene_involved = False
 
-        for ip in LAMP_IPS:
+        for ip in SCENE_LAMP_IPS:
             estado, _has_scene_state = estado_escena_para_ip(ip)
             panel = panels.get(ip)
             if panel is None:
@@ -10230,6 +10471,7 @@ def finalizar_escena(token, nombre):
     if fade_token[0] != token:
         return
 
+    close_rehearsal_clock()
     escena_en_ejecucion = False
     set_active_scene_runtime()
     update_midi_scene_execution_led()
@@ -10335,13 +10577,13 @@ def resolve_scene_effect_target_ips(scene_data):
         mode = target.get("mode")
 
         if mode == "all":
-            target_ips.update(LAMP_IPS)
+            target_ips.update(SCENE_LAMP_IPS)
         elif mode == "group":
             group = target.get("group")
-            target_ips.update(ip for ip in LAMP_IPS if get_lamp_group(ip) == group)
+            target_ips.update(ip for ip in SCENE_LAMP_IPS if get_lamp_group(ip) == group)
         elif mode == "lamps":
             lamp_ids = set(target.get("lamps", []))
-            target_ips.update(ip for ip in LAMP_IPS if get_lamp_id(ip) in lamp_ids)
+            target_ips.update(ip for ip in SCENE_LAMP_IPS if get_lamp_id(ip) in lamp_ids)
 
     return target_ips
 
@@ -10357,7 +10599,7 @@ def active_scene_effect_names(scene_data):
 def get_scene_timing_for_display(scene_data):
     target_ips = resolve_scene_effect_target_ips(scene_data)
     if target_ips is None:
-        target_ips = [ip for ip in LAMP_IPS if ip in scene_data]
+        target_ips = [ip for ip in SCENE_LAMP_IPS if ip in scene_data]
     return get_scene_timing(scene_data, lamp_count=len(target_ips))
 
 
@@ -10366,7 +10608,7 @@ def fade_scene_lamps_outside_effect_target(scene_data, target_ips, fade_out_val,
         return
 
     threads = []
-    for ip in LAMP_IPS:
+    for ip in SCENE_LAMP_IPS:
         if ip in target_ips or not lamp_status.get(ip, True) or ip not in scene_data:
             continue
 
@@ -10410,7 +10652,7 @@ def get_scripted_scene_target_ips(scene_data):
     scripted = scene_data.get("scripted_scene", {})
     target_group = scripted.get("target_group", "efectos")
     return [
-        ip for ip in get_sequence_ordered_lamp_ips()
+        ip for ip in get_sequence_ordered_lamp_ips(SCENE_LAMP_IPS)
         if get_lamp_group(ip) == target_group
     ]
 
@@ -10450,6 +10692,22 @@ def complete_scripted_stage(on_finish, token, scene_name):
         finalizar_escena(token, scene_name)
 
 
+def build_scripted_support_brightness(scripted):
+    support = scripted.get("brightness_support") or {}
+    floor = safe_brightness(support.get("floor", 0))
+    support_ips = {
+        ip for lamp_id in support.get("lamp_ids", [])
+        if (ip := get_scripted_lamp_ip(lamp_id))
+    }
+
+    def apply_floor(ip, brightness):
+        if ip not in support_ips:
+            return brightness
+        return interpolate_value(floor, 255, brightness / 255)
+
+    return apply_floor
+
+
 def run_scripted_flower_wither_scene(
     scene_data,
     token,
@@ -10458,16 +10716,18 @@ def run_scripted_flower_wither_scene(
     on_finish=None,
     manage_progress=True,
 ):
+    scene_now, scene_after = get_scene_timeline()
     scripted = scene_data.get("scripted_scene", {})
     target_ips = get_scripted_scene_target_ips(scene_data)
     if not target_ips:
-        root.after(0, lambda: complete_scripted_stage(on_finish, token, scene_name))
+        scene_after(0, lambda: complete_scripted_stage(on_finish, token, scene_name))
         return True
 
     fade_in_ms = int(scripted.get("fade_in_ms", 5000))
     transition_ms = int(scripted.get("transition_ms", 90000))
     final_fade_ms = int(scripted.get("final_fade_ms", 2500))
     final_hold_brightness = safe_brightness(scripted.get("final_hold_brightness", 0))
+    support_brightness = build_scripted_support_brightness(scripted)
     tick_ms = int(scripted.get("tick_ms", 250))
     tick_ms = max(80, min(1000, tick_ms))
     total_ms = fade_in_ms + transition_ms + final_fade_ms
@@ -10508,13 +10768,14 @@ def run_scripted_flower_wither_scene(
         except Exception:
             pass
 
-    start_time = time.monotonic() - (start_at_ms / 1000.0)
+    start_time = scene_now() - (start_at_ms / 1000.0)
 
     def apply_to_targets(h, s, brightness, selected_state=True):
-        brightness = safe_brightness(brightness)
+        base_brightness = safe_brightness(brightness)
         for ip in target_ips:
             if not lamp_status.get(ip, True):
                 continue
+            brightness = safe_brightness(support_brightness(ip, base_brightness))
             panel = panels.get(ip)
             if panel is not None:
                 selected_devices[ip].set(bool(selected_state and brightness > 0))
@@ -10539,23 +10800,24 @@ def run_scripted_flower_wither_scene(
     def finish():
         end_color = scripted_color_at(keyframes, transition_ms)
         for ip in target_ips:
-            selected_devices[ip].set(final_hold_brightness > 0)
+            brightness = safe_brightness(support_brightness(ip, final_hold_brightness))
+            selected_devices[ip].set(brightness > 0)
             panel = panels.get(ip)
             if panel is not None:
                 panel.last_mode = "colour"
                 panel.last_hue = end_color["h"]
                 panel.last_sat = end_color["s"]
-                panel.last_brillo = final_hold_brightness
+                panel.last_brillo = brightness
                 try:
-                    panel.brillo_var.set(final_hold_brightness)
-                    panel.colorwheel_lamp.set_color(end_color["h"], end_color["s"], max(0.01, final_hold_brightness / 255))
+                    panel.brillo_var.set(brightness)
+                    panel.colorwheel_lamp.set_color(end_color["h"], end_color["s"], max(0.01, brightness / 255))
                 except Exception:
                     pass
                 set_panel_mode(panel, "colour", send=False)
                 update_panel_visual(panel)
-            if final_hold_brightness > 0:
-                send_lamp_color_safe(ip, end_color["h"], end_color["s"], final_hold_brightness)
-                update_lamp_state(ip, "colour", end_color["h"], end_color["s"], 4000, final_hold_brightness)
+            if brightness > 0:
+                send_lamp_color_safe(ip, end_color["h"], end_color["s"], brightness)
+                update_lamp_state(ip, "colour", end_color["h"], end_color["s"], 4000, brightness)
             else:
                 send_off(ip)
                 update_lamp_state(ip, "colour", end_color["h"], end_color["s"], 4000, 0)
@@ -10565,20 +10827,20 @@ def run_scripted_flower_wither_scene(
     def tick():
         if fade_token[0] != token:
             return
-        elapsed_ms = int((time.monotonic() - start_time) * 1000)
+        elapsed_ms = int((scene_now() - start_time) * 1000)
 
         if fade_in_ms > 0 and elapsed_ms <= fade_in_ms:
             progress = max(0.0, min(1.0, elapsed_ms / max(1, fade_in_ms)))
             brightness = 255 * (-(math.cos(math.pi * progress) - 1) / 2)
             apply_to_targets(285, 1.0, brightness, selected_state=True)
-            root.after(tick_ms, tick)
+            scene_after(tick_ms, tick)
             return
 
         transition_elapsed = elapsed_ms - fade_in_ms
         if transition_elapsed <= transition_ms:
             color = scripted_color_at(keyframes, transition_elapsed)
             apply_to_targets(color["h"], color["s"], color["brillo"], selected_state=True)
-            root.after(tick_ms, tick)
+            scene_after(tick_ms, tick)
             return
 
         final_elapsed = elapsed_ms - fade_in_ms - transition_ms
@@ -10587,7 +10849,7 @@ def run_scripted_flower_wither_scene(
             progress = max(0.0, min(1.0, final_elapsed / max(1, final_fade_ms)))
             brightness = safe_brightness(float(end_color["brillo"]) + ((final_hold_brightness - float(end_color["brillo"])) * progress))
             apply_to_targets(end_color["h"], end_color["s"], brightness, selected_state=final_hold_brightness > 0)
-            root.after(tick_ms, tick)
+            scene_after(tick_ms, tick)
             return
 
         finish()
@@ -10602,7 +10864,7 @@ def get_scripted_lamp_ip(lamp_id):
         return None
     normalized = lamp_id if lamp_id.startswith("L") else f"L{lamp_id}"
     numeric = normalized[1:] if normalized.startswith("L") else normalized
-    for ip in LAMP_IPS:
+    for ip in SCENE_LAMP_IPS:
         candidate = str(get_lamp_id(ip)).strip().upper()
         candidate_normalized = candidate if candidate.startswith("L") else f"L{candidate}"
         candidate_numeric = candidate_normalized[1:] if candidate_normalized.startswith("L") else candidate_normalized
@@ -10619,13 +10881,14 @@ def run_scripted_sunset_sequence_scene(
     on_finish=None,
     manage_progress=True,
 ):
+    scene_now, scene_after = get_scene_timeline()
     scripted = scene_data.get("scripted_scene", {})
     duration_ms = int(scripted.get("duration_ms", 60000))
     start_at_ms = max(0, min(max(0, duration_ms - 1), int(start_at_ms or 0)))
     tick_ms = max(80, min(1000, int(scripted.get("tick_ms", 250))))
     steps = scripted.get("steps") or []
     if not steps:
-        root.after(0, lambda: complete_scripted_stage(on_finish, token, scene_name))
+        scene_after(0, lambda: complete_scripted_stage(on_finish, token, scene_name))
         return True
 
     scheduled_steps = []
@@ -10663,6 +10926,15 @@ def run_scripted_sunset_sequence_scene(
                 "brillo_inicio": safe_brightness(color.get("brillo_inicio", step.get("brillo_inicio", 0))),
                 "brillo": safe_brightness(color.get("brillo", 255)),
             })
+            source_color = step.get("from_color")
+            if mode == "colour" and fade_ms > 0 and isinstance(source_color, dict):
+                scheduled = scheduled_steps[-1]
+                source_h = float(source_color.get("h", scheduled["h"])) % 360
+                source_s = max(0.0, min(1.0, float(source_color.get("s", scheduled["s"]))))
+                scheduled["rgb_fade"] = (
+                    colorsys.hsv_to_rgb(source_h / 360, source_s, 1.0),
+                    colorsys.hsv_to_rgb(scheduled["h"] / 360, scheduled["s"], 1.0),
+                )
             for ip in step_ips:
                 previous_final_step = final_steps_by_ip.get(ip)
                 if (
@@ -10876,7 +11148,7 @@ def run_scripted_sunset_sequence_scene(
         )
 
     if not target_ips:
-        root.after(0, lambda: complete_scripted_stage(on_finish, token, scene_name))
+        scene_after(0, lambda: complete_scripted_stage(on_finish, token, scene_name))
         return True
 
     explicit_off_ips = []
@@ -10886,7 +11158,13 @@ def run_scripted_sunset_sequence_scene(
             explicit_off_ips.append(ip)
 
     claim_lamps_for_manual_control(target_ips + explicit_off_ips)
+    preserve_opening_ips = {
+        get_scripted_lamp_ip(lamp_id)
+        for lamp_id in scripted.get("preserve_opening_lamps") or []
+    }
     for ip in target_ips:
+        if ip in preserve_opening_ips:
+            continue
         panel = panels.get(ip)
         selected_devices[ip].set(False)
         if panel is not None:
@@ -10932,11 +11210,11 @@ def run_scripted_sunset_sequence_scene(
         except Exception:
             pass
 
-    timeline_origin = time.monotonic()
+    timeline_origin = scene_now()
 
     def schedule_on_timeline(offset_ms, callback):
-        setup_elapsed_ms = int((time.monotonic() - timeline_origin) * 1000)
-        root.after(max(0, int(offset_ms) - setup_elapsed_ms), callback)
+        setup_elapsed_ms = int((scene_now() - timeline_origin) * 1000)
+        scene_after(max(0, int(offset_ms) - setup_elapsed_ms), callback)
 
     def apply_scripted_lamp(
         ip,
@@ -11034,7 +11312,7 @@ def run_scripted_sunset_sequence_scene(
                     apply_scripted_lamp(ip, step, brightness)
                 sync_espacio_laberintos_current_state(step["ips"])
                 if index < steps_count:
-                    root.after(step_tick_ms, lambda: fade_tick(index + 1))
+                    scene_after(step_tick_ms, lambda: fade_tick(index + 1))
                 else:
                     for ip in step["ips"]:
                         apply_scripted_lamp(ip, step, step["brillo"])
@@ -11043,13 +11321,16 @@ def run_scripted_sunset_sequence_scene(
 
         schedule_on_timeline(step["at_ms"], start_step)
 
+    def step_fade_eased(step, absolute_ms):
+        local = max(0.0, min(1.0, (absolute_ms - step["at_ms"]) / max(1, step["fade_ms"])))
+        return -(math.cos(math.pi * local) - 1) / 2
+
     def step_brightness_at(step, absolute_ms):
         if absolute_ms < step["at_ms"]:
             return None
         if step["fade_ms"] <= 0 or absolute_ms >= step["at_ms"] + step["fade_ms"]:
             return step["brillo"]
-        local = max(0.0, min(1.0, (absolute_ms - step["at_ms"]) / max(1, step["fade_ms"])))
-        eased = -(math.cos(math.pi * local) - 1) / 2
+        eased = step_fade_eased(step, absolute_ms)
         return step["brillo_inicio"] + ((step["brillo"] - step["brillo_inicio"]) * eased)
 
     def apply_rehearsal_snapshot():
@@ -11114,8 +11395,10 @@ def run_scripted_sunset_sequence_scene(
         if isinstance(scripted.get("manual_midi_window", {}), dict)
         else {}
     )
-    manual_midi_window_end_ms = int(
-        manual_midi_window_config.get("end_ms", duration_ms + 1)
+    flower_latch_end_ms = int(
+        manual_midi_window_config.get(
+            "return_to_scene_from_ms", manual_midi_window_config.get("end_ms", duration_ms + 1),
+        )
     )
     hard_stop_at_duration = bool(scripted.get("hard_stop_at_duration", False))
     realtime_timeline = bool(scripted.get("realtime_timeline", False))
@@ -11168,6 +11451,14 @@ def run_scripted_sunset_sequence_scene(
         candle_brightness_min,
         safe_brightness(candle_atmosphere_config.get("brillo_max", 158)),
     )
+    candle_initial_min = safe_brightness(
+        candle_atmosphere_config.get("brillo_inicio_min", candle_brightness_min)
+    )
+    candle_initial_max = max(
+        candle_initial_min,
+        safe_brightness(candle_atmosphere_config.get("brillo_inicio_max", candle_brightness_max)),
+    )
+    candle_from_cue = bool(candle_atmosphere_config.get("from_previous_cue", False))
     candle_hue_drift = max(
         0.0,
         min(8.0, float(candle_atmosphere_config.get("variacion_h", 2.2))),
@@ -11197,7 +11488,7 @@ def run_scripted_sunset_sequence_scene(
     ]
     candle_periods = [max(1800, int(value)) for value in raw_candle_periods]
 
-    def realtime_candle_state(ip, absolute_ms):
+    def realtime_candle_state(ip, absolute_ms, base_step, base_brightness):
         if (
             not candle_atmosphere_config
             or ip not in candle_atmosphere_index
@@ -11252,9 +11543,10 @@ def run_scripted_sunset_sequence_scene(
                 + (micro_wave * candle_micro_flicker),
             ),
         )
+        build_progress = local_ms / (candle_end_ms - candle_start_ms)
         flame_brightness = interpolate_value(
-            candle_brightness_min,
-            candle_brightness_max,
+            interpolate_value(candle_initial_min, candle_brightness_min, build_progress),
+            interpolate_value(candle_initial_max, candle_brightness_max, build_progress),
             flame_wave,
         )
         flame_hue = (
@@ -11271,13 +11563,15 @@ def run_scripted_sunset_sequence_scene(
         )
 
         brightness = interpolate_value(
-            candle_source_b,
+            base_brightness if candle_from_cue else candle_source_b,
             flame_brightness,
             entry_eased,
         )
-        hue = interpolate_hue(candle_source_h, flame_hue, entry_eased)
+        hue = interpolate_hue(
+            base_step["h"] if candle_from_cue else candle_source_h, flame_hue, entry_eased,
+        )
         saturation = interpolate_value(
-            candle_source_s,
+            base_step["s"] if candle_from_cue else candle_source_s,
             flame_saturation,
             entry_eased,
         )
@@ -12972,12 +13266,13 @@ def run_scripted_sunset_sequence_scene(
         dance_duration_ms = int(dance_config.get("duration_ms", 60000))
         initial_elapsed_ms = max(0, start_at_ms - dance_start_ms)
         dance_tick_ms = max(120, min(1200, int(dance_config.get("tick_ms", 420))))
-        dance_start_time = time.monotonic() - (initial_elapsed_ms / 1000.0)
+        dance_start_time = scene_now() - (initial_elapsed_ms / 1000.0)
+        support_brightness = build_scripted_support_brightness(scripted)
 
         def dance_tick():
             if fade_token[0] != token:
                 return
-            elapsed_ms = int((time.monotonic() - dance_start_time) * 1000)
+            elapsed_ms = int((scene_now() - dance_start_time) * 1000)
             if elapsed_ms >= dance_duration_ms:
                 return
             for index, ip in enumerate(target_ips):
@@ -12986,9 +13281,10 @@ def run_scripted_sunset_sequence_scene(
                     continue
                 color = dance_color(step, elapsed_ms)
                 dance_step = dict(step, h=color["h"], s=color["s"])
-                apply_scripted_lamp(ip, dance_step, dance_brightness(step, index, elapsed_ms))
+                brightness = support_brightness(ip, dance_brightness(step, index, elapsed_ms))
+                apply_scripted_lamp(ip, dance_step, brightness)
             sync_espacio_laberintos_current_state(target_ips)
-            root.after(dance_tick_ms, dance_tick)
+            scene_after(dance_tick_ms, dance_tick)
 
         print(f"[ESCENA PROGRAMADA] {scene_name}: danza de brillo desde {dance_start_ms}ms")
         dance_tick()
@@ -13027,13 +13323,13 @@ def run_scripted_sunset_sequence_scene(
         brightness_span = max(1, brightness_max - brightness_min)
         start_wave = max(0.0, min(1.0, (start_brightness - brightness_min) / brightness_span))
         phase_offset = math.asin(max(-1.0, min(1.0, (start_wave * 2.0) - 1.0)))
-        respiration_start_time = time.monotonic() - (initial_elapsed_ms / 1000.0)
+        respiration_start_time = scene_now() - (initial_elapsed_ms / 1000.0)
         last_ui_refresh_ms = [-1000]
 
         def respiration_tick():
             if fade_token[0] != token:
                 return
-            elapsed_ms = int((time.monotonic() - respiration_start_time) * 1000)
+            elapsed_ms = int((scene_now() - respiration_start_time) * 1000)
             if elapsed_ms >= respiration_duration_ms:
                 next_stage_start = int(birth_flicker_config.get("start_ms", duration_ms + 1))
                 if not birth_flicker_config or next_stage_start > respiration_end_ms:
@@ -13062,7 +13358,7 @@ def run_scripted_sunset_sequence_scene(
                     )
             if refresh_ui:
                 sync_espacio_laberintos_current_state(respiration_ips)
-            root.after(respiration_tick_ms, respiration_tick)
+            scene_after(respiration_tick_ms, respiration_tick)
 
         print(
             f"[ESCENA PROGRAMADA] {scene_name}: respiracion "
@@ -13112,7 +13408,7 @@ def run_scripted_sunset_sequence_scene(
             "brillo": peak,
         }
         initial_elapsed_ms = max(0, start_at_ms - start_ms)
-        stage_start_time = time.monotonic() - (initial_elapsed_ms / 1000.0)
+        stage_start_time = scene_now() - (initial_elapsed_ms / 1000.0)
         last_ui_refresh_ms = [-1000]
         last_sent_brightness = [None]
         last_phase = [None]
@@ -13172,7 +13468,7 @@ def run_scripted_sunset_sequence_scene(
         def flicker_tick():
             if fade_token[0] != token:
                 return
-            elapsed_ms = int((time.monotonic() - stage_start_time) * 1000)
+            elapsed_ms = int((scene_now() - stage_start_time) * 1000)
             absolute_ms = start_ms + elapsed_ms
             if absolute_ms >= end_ms:
                 for ip in flicker_ips:
@@ -13208,7 +13504,7 @@ def run_scripted_sunset_sequence_scene(
                 last_phase[0] = phase_name
             if refresh_ui:
                 sync_espacio_laberintos_current_state(flicker_ips)
-            root.after(tick, flicker_tick)
+            scene_after(tick, flicker_tick)
 
         print(
             f"[ESCENA PROGRAMADA] {scene_name}: nacimiento calido "
@@ -13237,13 +13533,13 @@ def run_scripted_sunset_sequence_scene(
         start_brightness = max(0, min(255, int(start_color.get("brillo", 0))))
         end_colors = opening_color_config.get("end_colors") or {}
         initial_elapsed_ms = max(0, start_at_ms - start_ms)
-        transition_start_time = time.monotonic() - (initial_elapsed_ms / 1000.0)
+        transition_start_time = scene_now() - (initial_elapsed_ms / 1000.0)
         last_ui_refresh_ms = [-1000]
 
         def transition_tick():
             if fade_token[0] != token:
                 return
-            elapsed_ms = int((time.monotonic() - transition_start_time) * 1000)
+            elapsed_ms = int((scene_now() - transition_start_time) * 1000)
             progress = max(0.0, min(1.0, elapsed_ms / duration))
             eased = -(math.cos(math.pi * progress) - 1.0) / 2.0
             refresh_ui = elapsed_ms - last_ui_refresh_ms[0] >= 320 or progress >= 1.0
@@ -13281,7 +13577,7 @@ def run_scripted_sunset_sequence_scene(
             if refresh_ui:
                 sync_espacio_laberintos_current_state(opening_ips)
             if progress < 1.0:
-                root.after(tick, transition_tick)
+                scene_after(tick, transition_tick)
 
         print(
             f"[ESCENA PROGRAMADA] {scene_name}: entrada azul-cian "
@@ -13306,14 +13602,14 @@ def run_scripted_sunset_sequence_scene(
         tick = max(40, min(500, int(sequential_fade_config.get("tick_ms", 100))))
         final_end_ms = first_start_ms + ((len(ordered_ips) - 1) * interval_ms) + fade_ms
         initial_elapsed_ms = max(0, start_at_ms - first_start_ms)
-        fade_start_time = time.monotonic() - (initial_elapsed_ms / 1000.0)
+        fade_start_time = scene_now() - (initial_elapsed_ms / 1000.0)
         last_sent = {ip: None for ip in ordered_ips}
         last_ui_refresh_ms = [-1000]
 
         def sequential_tick():
             if fade_token[0] != token:
                 return
-            local_ms = int((time.monotonic() - fade_start_time) * 1000)
+            local_ms = int((scene_now() - fade_start_time) * 1000)
             absolute_ms = first_start_ms + local_ms
             refresh_ui = local_ms - last_ui_refresh_ms[0] >= 360
             if refresh_ui:
@@ -13355,7 +13651,7 @@ def run_scripted_sunset_sequence_scene(
             if refresh_ui and changed_ips:
                 sync_espacio_laberintos_current_state(changed_ips)
             if absolute_ms < final_end_ms:
-                root.after(tick, sequential_tick)
+                scene_after(tick, sequential_tick)
                 return
 
             # El umbral de cambios pequeños nunca debe impedir el OFF final.
@@ -13385,13 +13681,15 @@ def run_scripted_sunset_sequence_scene(
                     for target_ip in final_off_ips:
                         send_off(target_ip)
 
-                root.after(350, repeat_final_off)
+                scene_after(350, repeat_final_off)
 
         print(
             f"[ESCENA PROGRAMADA] {scene_name}: apagado secuencial "
             f"{first_start_ms}ms-{final_end_ms}ms"
         )
         sequential_tick()
+
+    epilogue_started = False
 
     def start_clockwise_chase():
         if fade_token[0] != token or not chase_config:
@@ -13408,6 +13706,9 @@ def run_scripted_sunset_sequence_scene(
         chase_duration_ms = max(1, int(chase_config.get("duration_ms", 64000)))
         chase_tick_ms = max(120, min(1000, int(chase_config.get("tick_ms", 280))))
         chase_start_ms = int(chase_config.get("start_ms", 210000))
+        epilogue_takes_over = bool(epilogue_config) and (
+            int(epilogue_config.get("start_ms", 274000)) <= chase_start_ms + chase_duration_ms
+        )
         initial_elapsed_ms = max(0, start_at_ms - chase_start_ms)
         cycle_ms = max(1000, int(chase_config.get("cycle_ms", 6400)))
         base_brightness = safe_brightness(chase_config.get("base_brightness", 115))
@@ -13421,7 +13722,7 @@ def run_scripted_sunset_sequence_scene(
             "temp": temp,
             "brillo": peak_brightness,
         }
-        chase_start_time = time.monotonic() - (initial_elapsed_ms / 1000.0)
+        chase_start_time = scene_now() - (initial_elapsed_ms / 1000.0)
 
         def chase_brightness(index, elapsed_ms):
             position = (elapsed_ms / cycle_ms) * len(chase_ips)
@@ -13434,10 +13735,12 @@ def run_scripted_sunset_sequence_scene(
             return base_brightness
 
         def chase_tick():
-            if fade_token[0] != token:
+            if fade_token[0] != token or epilogue_started:
                 return
-            elapsed_ms = int((time.monotonic() - chase_start_time) * 1000)
+            elapsed_ms = int((scene_now() - chase_start_time) * 1000)
             if elapsed_ms >= chase_duration_ms:
+                if epilogue_takes_over:
+                    return
                 for ip in chase_ips:
                     apply_scripted_lamp(ip, warm_step, base_brightness)
                 sync_espacio_laberintos_current_state(chase_ips)
@@ -13445,12 +13748,13 @@ def run_scripted_sunset_sequence_scene(
             for index, ip in enumerate(chase_ips):
                 apply_scripted_lamp(ip, warm_step, chase_brightness(index, elapsed_ms))
             sync_espacio_laberintos_current_state(chase_ips)
-            root.after(chase_tick_ms, chase_tick)
+            scene_after(chase_tick_ms, chase_tick)
 
         print(f"[ESCENA PROGRAMADA] {scene_name}: rectangulo horario desde {chase_config.get('start_ms', 210000)}ms")
         chase_tick()
 
     def start_color_epilogue():
+        nonlocal epilogue_started
         if fade_token[0] != token or not epilogue_config:
             return
         epilogue_lamps = epilogue_config.get("lamps") or []
@@ -13461,6 +13765,7 @@ def run_scripted_sunset_sequence_scene(
                 epilogue_ips.append(ip)
         if not epilogue_ips:
             return
+        epilogue_started = True
 
         start_color = epilogue_config.get("start_color", {})
         end_color = epilogue_config.get("end_color", {})
@@ -13468,6 +13773,7 @@ def run_scripted_sunset_sequence_scene(
         keep_on_color = epilogue_config.get("keep_on_color", {}) if isinstance(epilogue_config.get("keep_on_color", {}), dict) else {}
         fade_in_ms = max(0, int(epilogue_config.get("fade_in_ms", 2000)))
         inhale_ms = max(0, int(epilogue_config.get("inhale_ms", fade_in_ms)))
+        breathe_blend_ms = max(0, int(epilogue_config.get("breathe_blend_ms", 0)))
         breathe_until_ms = max(0, int(epilogue_config.get("breathe_until_ms", 306000)))
         transition_until_ms = max(breathe_until_ms, int(epilogue_config.get("transition_until_ms", 324000)))
         fade_out_until_ms = max(transition_until_ms, int(epilogue_config.get("fade_out_until_ms", 352000)))
@@ -13498,7 +13804,7 @@ def run_scripted_sunset_sequence_scene(
         keep_b = safe_brightness(keep_on_color.get("brillo", end_b))
         epilogue_start_ms = int(epilogue_config.get("start_ms", 274000))
         initial_elapsed_ms = max(0, start_at_ms - epilogue_start_ms)
-        local_start_time = time.monotonic() - (initial_elapsed_ms / 1000.0)
+        local_start_time = scene_now() - (initial_elapsed_ms / 1000.0)
 
         def apply_epilogue_lamp(ip, hue, sat, brightness):
             step = {
@@ -13525,26 +13831,26 @@ def run_scripted_sunset_sequence_scene(
             if keep_on_fade_ms <= 0:
                 apply_keep_on_lamp(ip)
                 return
-            fade_start = time.monotonic()
+            fade_start = scene_now()
 
             def keep_on_tick():
                 if fade_token[0] != token:
                     return
-                elapsed = int((time.monotonic() - fade_start) * 1000)
+                elapsed = int((scene_now() - fade_start) * 1000)
                 progress = max(0.0, min(1.0, elapsed / max(1, keep_on_fade_ms)))
                 eased = progress * progress * (3.0 - (2.0 * progress))
                 brightness = safe_brightness(keep_b * eased)
                 apply_keep_on_lamp(ip, brightness)
                 sync_espacio_laberintos_current_state([ip])
                 if progress < 1.0:
-                    root.after(tick, keep_on_tick)
+                    scene_after(tick, keep_on_tick)
 
             keep_on_tick()
 
         def epilogue_tick():
             if fade_token[0] != token:
                 return
-            local_ms = int((time.monotonic() - local_start_time) * 1000)
+            local_ms = int((scene_now() - local_start_time) * 1000)
             absolute_ms = int(epilogue_config.get("start_ms", 274000)) + local_ms
 
             if local_ms <= fade_in_ms:
@@ -13557,17 +13863,18 @@ def run_scripted_sunset_sequence_scene(
                 for ip in epilogue_ips:
                     apply_epilogue_lamp(ip, hue, sat, brightness)
                 sync_espacio_laberintos_current_state(epilogue_ips)
-                root.after(tick, epilogue_tick)
+                scene_after(tick, epilogue_tick)
                 return
 
             if absolute_ms <= breathe_until_ms:
-                wave = (math.sin((local_ms / pulse_ms) * math.pi * 2) + 1.0) / 2.0
+                blend = min(1.0, (local_ms - fade_in_ms) / breathe_blend_ms) if breathe_blend_ms else 1.0
                 for index, ip in enumerate(epilogue_ips):
                     offset_wave = (math.sin((local_ms / pulse_ms) * math.pi * 2 + index * 0.42) + 1.0) / 2.0
-                    lamp_brightness = int((start_b * 0.48) + ((breathe_peak - (start_b * 0.48)) * offset_wave))
+                    target_b = interpolate_value(start_b * 0.48, breathe_peak, offset_wave)
+                    lamp_brightness = int(interpolate_value(start_b, target_b, blend))
                     apply_epilogue_lamp(ip, start_h, start_s, lamp_brightness)
                 sync_espacio_laberintos_current_state(epilogue_ips)
-                root.after(tick, epilogue_tick)
+                scene_after(tick, epilogue_tick)
                 return
 
             if absolute_ms <= transition_until_ms:
@@ -13578,7 +13885,7 @@ def run_scripted_sunset_sequence_scene(
                 for ip in epilogue_ips:
                     apply_epilogue_lamp(ip, hue, sat, brightness)
                 sync_espacio_laberintos_current_state(epilogue_ips)
-                root.after(tick, epilogue_tick)
+                scene_after(tick, epilogue_tick)
                 return
 
             if absolute_ms <= fade_out_until_ms:
@@ -13603,7 +13910,7 @@ def run_scripted_sunset_sequence_scene(
                         apply_epilogue_lamp(ip, end_h, end_s, brightness)
                         fade_ips.append(ip)
                 sync_espacio_laberintos_current_state(epilogue_ips)
-                root.after(tick, epilogue_tick)
+                scene_after(tick, epilogue_tick)
                 return
 
             for ip in epilogue_ips:
@@ -13672,7 +13979,7 @@ def run_scripted_sunset_sequence_scene(
         s = max(0.0, min(1.0, float(final_fade_out_config.get("s", 1.0))))
         start_b = safe_brightness(final_fade_out_config.get("from_brightness", 255))
         end_b = max(0, min(255, int(final_fade_out_config.get("to_brightness", 0))))
-        start_time = time.monotonic()
+        start_time = scene_now()
 
         def apply_final_fade(brightness):
             brightness = max(0, min(255, int(brightness)))
@@ -13702,17 +14009,17 @@ def run_scripted_sunset_sequence_scene(
         def fade_tick():
             if fade_token[0] != token:
                 return
-            elapsed = int((time.monotonic() - start_time) * 1000)
+            elapsed = int((scene_now() - start_time) * 1000)
             progress = max(0.0, min(1.0, elapsed / duration))
             eased = -(math.cos(math.pi * progress) - 1) / 2
             brightness = start_b + ((end_b - start_b) * eased)
             if progress >= 1.0:
                 apply_final_fade(0)
                 for delay in off_retry_delays:
-                    root.after(delay, lambda ips=list(fade_ips): [send_off(ip) for ip in ips])
+                    scene_after(delay, lambda ips=list(fade_ips): [send_off(ip) for ip in ips])
                 return
             apply_final_fade(brightness)
-            root.after(tick, fade_tick)
+            scene_after(tick, fade_tick)
 
         print(f"[ESCENA PROGRAMADA] {scene_name}: fade final dedicado desde {final_fade_out_config.get('start_ms', 0)}ms")
         fade_tick()
@@ -13764,8 +14071,8 @@ def run_scripted_sunset_sequence_scene(
         step_indexes = {ip: -1 for ip in steps_by_ip}
         last_rendered = {}
         dirty_ips = set()
-        last_ui_sync = [time.monotonic()]
-        timeline_started_at = time.monotonic()
+        last_ui_sync = [scene_now()]
+        timeline_started_at = scene_now()
         completed = [False]
 
         fade_ips = set()
@@ -13797,7 +14104,7 @@ def run_scripted_sunset_sequence_scene(
         def render_tick():
             if completed[0] or fade_token[0] != token:
                 return
-            tick_started_at = time.monotonic()
+            tick_started_at = scene_now()
             absolute_ms = min(
                 duration_ms,
                 start_at_ms
@@ -13807,9 +14114,11 @@ def run_scripted_sunset_sequence_scene(
                 active_scene_runtime["elapsed_ms"] = absolute_ms
             if (
                 manual_midi_window_config.get("mode") == "flower_sink"
-                and absolute_ms >= manual_midi_window_end_ms
+                and absolute_ms >= flower_latch_end_ms
             ):
-                espacio_midi_flower_states.clear()
+                for ip, flower in list(espacio_midi_flower_states.items()):
+                    if "scene_start_ms" not in flower:
+                        espacio_midi_flower_states.pop(ip)
             next_event_ms = duration_ms
 
             for ip, ip_steps in steps_by_ip.items():
@@ -13832,6 +14141,14 @@ def run_scripted_sunset_sequence_scene(
                 brightness = step_brightness_at(render_step, absolute_ms)
                 if brightness is None:
                     continue
+                rgb_fade = render_step.get("rgb_fade")
+                fade_elapsed_ms = absolute_ms - render_step["at_ms"]
+                if rgb_fade and fade_elapsed_ms < render_step["fade_ms"]:
+                    # El fundido RGB evita recorrer matices saturados entre arena y azul.
+                    progress = step_fade_eased(render_step, absolute_ms)
+                    rgb = tuple(interpolate_value(a, b, progress) for a, b in zip(*rgb_fade))
+                    hue, saturation, _ = colorsys.rgb_to_hsv(*rgb)
+                    render_step = dict(render_step, h=hue * 360, s=saturation)
 
                 if (
                     final_fade_out_config
@@ -13852,7 +14169,7 @@ def run_scripted_sunset_sequence_scene(
                     )
                     render_step = final_fade_step
 
-                candle_state = realtime_candle_state(ip, absolute_ms)
+                candle_state = realtime_candle_state(ip, absolute_ms, render_step, brightness)
                 if candle_state is not None:
                     render_step, brightness = candle_state
 
@@ -13944,7 +14261,9 @@ def run_scripted_sunset_sequence_scene(
                 if lightning_state is not None:
                     render_step, brightness = lightning_state
 
-                flower_overlay_state = get_espacio_midi_flower_overlay_state(ip)
+                flower_overlay_state = get_espacio_midi_flower_overlay_state(
+                    ip, None, (render_step, brightness),
+                )
                 if flower_overlay_state is not None:
                     render_step, brightness = flower_overlay_state
 
@@ -13982,7 +14301,7 @@ def run_scripted_sunset_sequence_scene(
                 finish()
                 return
 
-            work_ms = int((time.monotonic() - tick_started_at) * 1000)
+            work_ms = int((scene_now() - tick_started_at) * 1000)
             if final_fade_start > absolute_ms:
                 next_event_ms = min(next_event_ms, final_fade_start)
             next_delay_ms = min(
@@ -13990,7 +14309,7 @@ def run_scripted_sunset_sequence_scene(
                 max(1, next_event_ms - absolute_ms),
                 max(1, duration_ms - absolute_ms),
             )
-            root.after(max(1, next_delay_ms - work_ms), render_tick)
+            scene_after(max(1, next_delay_ms - work_ms), render_tick)
 
         print(
             f"[ESCENA PROGRAMADA] {scene_name}: reloj real a "
@@ -14072,6 +14391,7 @@ def run_scripted_sunset_sequence_scene(
 
 
 def run_scripted_blue_ocean_pulse_scene(scene_data, token, scene_name):
+    scene_now, scene_after = get_scene_timeline()
     scripted = scene_data.get("scripted_scene", {})
     duration_ms = int(scripted.get("duration_ms", 90000))
     tick_ms = max(120, min(1000, int(scripted.get("tick_ms", 350))))
@@ -14081,6 +14401,13 @@ def run_scripted_blue_ocean_pulse_scene(scene_data, token, scene_name):
     brightness_max = safe_brightness(scripted.get("brightness_max", 45))
     if brightness_max < brightness_min:
         brightness_min, brightness_max = brightness_max, brightness_min
+    highlight_ranges = {
+        str(profile.get("id", "")).strip().upper(): sorted((
+            safe_brightness(profile.get("min", brightness_min)),
+            safe_brightness(profile.get("max", brightness_max)),
+        ))
+        for profile in scripted.get("highlight_brightness_profiles", [])
+    }
     excluded = {str(item).strip().upper() for item in scripted.get("exclude_lamps", [])}
     palette = scripted.get("palette") or [
         {"h": 205, "s": 0.92},
@@ -14096,7 +14423,8 @@ def run_scripted_blue_ocean_pulse_scene(scene_data, token, scene_name):
 
     target_ips = []
     excluded_ips = []
-    for ip in get_sequence_ordered_lamp_ips():
+    brightness_by_ip = {}
+    for ip in get_sequence_ordered_lamp_ips(SCENE_LAMP_IPS):
         lamp_id = str(get_lamp_id(ip)).strip().upper()
         if not lamp_id.startswith("L"):
             lamp_id = f"L{lamp_id}"
@@ -14108,9 +14436,10 @@ def run_scripted_blue_ocean_pulse_scene(scene_data, token, scene_name):
             continue
         if lamp_status.get(ip, True):
             target_ips.append(ip)
+            brightness_by_ip[ip] = highlight_ranges.get(lamp_id, (brightness_min, brightness_max))
 
     if not target_ips:
-        root.after(0, lambda: finalizar_escena(token, scene_name))
+        scene_after(0, lambda: finalizar_escena(token, scene_name))
         return True
 
     claim_lamps_for_manual_control(target_ips + excluded_ips)
@@ -14140,9 +14469,9 @@ def run_scripted_blue_ocean_pulse_scene(scene_data, token, scene_name):
         if panel is not None:
             panel.last_mode = "colour"
             panel.mode_var.set("colour")
-            panel.last_brillo = brightness_min
+            panel.last_brillo = brightness_by_ip[ip][0]
             try:
-                panel.brillo_var.set(brightness_min)
+                panel.brillo_var.set(panel.last_brillo)
             except Exception:
                 pass
             set_panel_mode(panel, "colour", send=False)
@@ -14153,7 +14482,7 @@ def run_scripted_blue_ocean_pulse_scene(scene_data, token, scene_name):
     except Exception:
         pass
 
-    start_time = time.monotonic()
+    start_time = scene_now()
 
     def color_for_lamp(index, elapsed_ms):
         segment = int(elapsed_ms / color_period_ms)
@@ -14177,11 +14506,12 @@ def run_scripted_blue_ocean_pulse_scene(scene_data, token, scene_name):
             "s": interpolate_value(float(a.get("s", 0.8)), float(b.get("s", 0.8)), local),
         }
 
-    def brightness_for_lamp(index, elapsed_ms):
+    def brightness_for_lamp(ip, index, elapsed_ms):
+        low, high = brightness_by_ip[ip]
         phase = (index / max(1, len(target_ips))) * math.pi * 2
         wave = (math.sin((elapsed_ms / pulse_period_ms) * math.pi * 2 + phase) + 1.0) / 2.0
         softened = 0.35 + (wave * 0.65)
-        return brightness_min + ((brightness_max - brightness_min) * softened)
+        return low + ((high - low) * softened)
 
     def apply_blue_state(ip, h, s, brightness):
         brightness = safe_brightness(brightness)
@@ -14209,16 +14539,16 @@ def run_scripted_blue_ocean_pulse_scene(scene_data, token, scene_name):
     def tick():
         if fade_token[0] != token:
             return
-        elapsed_ms = int((time.monotonic() - start_time) * 1000)
+        elapsed_ms = int((scene_now() - start_time) * 1000)
         if elapsed_ms >= duration_ms:
             finish()
             return
         for index, ip in enumerate(target_ips):
             color = color_for_lamp(index, elapsed_ms)
-            brightness = brightness_for_lamp(index, elapsed_ms)
+            brightness = brightness_for_lamp(ip, index, elapsed_ms)
             apply_blue_state(ip, color["h"], color["s"], brightness)
         sync_espacio_laberintos_current_state(target_ips)
-        root.after(tick_ms, tick)
+        scene_after(tick_ms, tick)
 
     print(f"[ESCENA PROGRAMADA] {scene_name}: mar azul " + ", ".join(str(get_lamp_id(ip)) for ip in target_ips))
     tick()
@@ -14233,6 +14563,7 @@ def run_scripted_firefly_petals_scene(
     on_finish=None,
     manage_progress=True,
 ):
+    scene_now, scene_after = get_scene_timeline()
     scripted = scene_data.get("scripted_scene", {})
     duration_ms = int(scripted.get("duration_ms", 90000))
     start_at_ms = max(0, min(max(0, duration_ms - 1), int(start_at_ms or 0)))
@@ -14262,6 +14593,7 @@ def run_scripted_firefly_petals_scene(
     background_s = max(0.0, min(1.0, float(background_color.get("s", s))))
     background_brightness = safe_brightness(background_color.get("brillo", low_brightness))
     start_from_background = bool(scripted.get("start_from_background", bool(background_color)))
+    support_brightness = build_scripted_support_brightness(scripted)
     sequence_lamps = scripted.get("sequence_lamps") or ["L18", "L14", "L13", "L12", "L11"]
 
     target_ips = get_scripted_scene_target_ips(scene_data)
@@ -14281,7 +14613,7 @@ def run_scripted_firefly_petals_scene(
             final_dim_hold_ips.add(ip)
 
     if not target_ips:
-        root.after(0, lambda: complete_scripted_stage(on_finish, token, scene_name))
+        scene_after(0, lambda: complete_scripted_stage(on_finish, token, scene_name))
         return True
 
     middle_ms = max(0, duration_ms - intro_ms - outro_ms - final_dim_ms)
@@ -14293,7 +14625,9 @@ def run_scripted_firefly_petals_scene(
             panel = panels.get(ip)
             initial_h = background_h if start_from_background else h
             initial_s = background_s if start_from_background else s
-            initial_brightness = background_brightness if start_from_background else 0
+            initial_brightness = (
+                safe_brightness(support_brightness(ip, background_brightness)) if start_from_background else 0
+            )
             selected_devices[ip].set(initial_brightness > 0)
             if panel is not None:
                 panel.last_mode = "colour"
@@ -14320,7 +14654,7 @@ def run_scripted_firefly_petals_scene(
         except Exception:
             pass
 
-    start_time = time.monotonic() - (start_at_ms / 1000.0)
+    start_time = scene_now() - (start_at_ms / 1000.0)
     last_middle_slot = [-1]
 
     def apply_petalo_state(ip, brightness, hue=None, sat=None):
@@ -14352,6 +14686,10 @@ def run_scripted_firefly_petals_scene(
     def breathing_brightness(elapsed_ms, phase_offset=0.0):
         wave = (math.sin((elapsed_ms / pulse_period_ms) * math.pi * 2 + phase_offset) + 1.0) / 2.0
         return low_brightness + ((breath_peak - low_brightness) * wave)
+
+    def apply_background(ip):
+        brightness = support_brightness(ip, background_brightness)
+        apply_petalo_state(ip, brightness, background_h, background_s)
 
     def firefly_brightness(local_ms):
         local = max(0.0, min(1.0, local_ms / max(1, slot_ms)))
@@ -14403,7 +14741,7 @@ def run_scripted_firefly_petals_scene(
     def tick():
         if fade_token[0] != token:
             return
-        elapsed_ms = int((time.monotonic() - start_time) * 1000)
+        elapsed_ms = int((scene_now() - start_time) * 1000)
         if elapsed_ms >= duration_ms:
             finish()
             return
@@ -14411,12 +14749,12 @@ def run_scripted_firefly_petals_scene(
         if elapsed_ms < intro_ms:
             if start_from_background:
                 for ip in target_ips:
-                    apply_petalo_state(ip, background_brightness, background_h, background_s)
+                    apply_background(ip)
             else:
                 for index, ip in enumerate(target_ips):
                     apply_petalo_state(ip, breathing_brightness(elapsed_ms, index * 0.45))
             sync_espacio_laberintos_current_state(target_ips)
-            root.after(tick_ms, tick)
+            scene_after(tick_ms, tick)
             return
 
         middle_elapsed = elapsed_ms - intro_ms
@@ -14428,13 +14766,13 @@ def run_scripted_firefly_petals_scene(
                 last_middle_slot[0] = slot_index
                 for ip in target_ips:
                     if ip != active_ip:
-                        apply_petalo_state(ip, background_brightness, background_h, background_s)
+                        apply_background(ip)
             for ip in target_ips:
                 if ip != active_ip:
-                    apply_petalo_state(ip, background_brightness, background_h, background_s)
+                    apply_background(ip)
             apply_petalo_state(active_ip, firefly_brightness(local_ms))
             sync_espacio_laberintos_current_state(target_ips)
-            root.after(tick_ms, tick)
+            scene_after(tick_ms, tick)
             return
 
         outro_elapsed = elapsed_ms - intro_ms - middle_ms
@@ -14451,7 +14789,7 @@ def run_scripted_firefly_petals_scene(
                 )
                 apply_petalo_state(ip, brightness, final_dim_h, final_dim_s)
             sync_espacio_laberintos_current_state(target_ips)
-            root.after(tick_ms, tick)
+            scene_after(tick_ms, tick)
             return
 
         if outro_mode == "transition":
@@ -14466,7 +14804,7 @@ def run_scripted_firefly_petals_scene(
             for index, ip in enumerate(target_ips):
                 apply_petalo_state(ip, breathing_brightness(outro_elapsed, index * 0.45))
         sync_espacio_laberintos_current_state(target_ips)
-        root.after(tick_ms, tick)
+        scene_after(tick_ms, tick)
 
     print(f"[ESCENA PROGRAMADA] {scene_name}: petalos/luciernaga " + ", ".join(str(get_lamp_id(ip)) for ip in target_ips))
     tick()
@@ -14518,6 +14856,7 @@ def fit_composite_phase_duration(phase_data, target_duration_ms):
 
 
 def run_scripted_composite_scene(scene_data, token, scene_name, start_at_ms=0):
+    _, scene_after = get_scene_timeline()
     scripted = scene_data.get("scripted_scene", {})
     phase_specs = scripted.get("phases") or []
     preserve_source_timing = bool(scripted.get("preserve_source_timing", False))
@@ -14533,7 +14872,7 @@ def run_scripted_composite_scene(scene_data, token, scene_name, start_at_ms=0):
             phase_data.setdefault("scripted_scene", {}).update(
                 json.loads(json.dumps(scripted_overrides))
             )
-        phase_timing = get_scene_timing(phase_data, lamp_count=len(LAMP_IPS))
+        phase_timing = get_scene_timing(phase_data, lamp_count=len(SCENE_LAMP_IPS))
         source_duration_ms = int(round((phase_timing.get("seconds") or 0) * 1000))
         configured_duration_ms = int(phase_spec.get("duration_ms") or 0)
         if preserve_source_timing and source_duration_ms > 0:
@@ -14552,7 +14891,7 @@ def run_scripted_composite_scene(scene_data, token, scene_name, start_at_ms=0):
         })
 
     if not phases:
-        root.after(0, lambda: finalizar_escena(token, scene_name))
+        scene_after(0, lambda: finalizar_escena(token, scene_name))
         return True
 
     calculated_total_ms = sum(phase["duration_ms"] for phase in phases)
@@ -14597,7 +14936,7 @@ def run_scripted_composite_scene(scene_data, token, scene_name, start_at_ms=0):
         except Exception:
             pass
 
-        next_phase = lambda: root.after(0, lambda: start_phase(index + 1, 0))
+        next_phase = lambda: scene_after(0, lambda: start_phase(index + 1, 0))
         if phase_type in ("laberintos_sunset_sequence", "laberintos_rect_sequence"):
             run_scripted_sunset_sequence_scene(
                 phase_data,
@@ -14637,13 +14976,14 @@ def run_scripted_composite_scene(scene_data, token, scene_name, start_at_ms=0):
         + " -> ".join(f"{phase['name']} ({phase['duration_ms']} ms)" for phase in phases)
     )
     if phase_index >= len(phases):
-        root.after(0, finish_composite)
+        scene_after(0, finish_composite)
     else:
         start_phase(phase_index, phase_offset_ms)
     return True
 
 
 def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_ms=0):
+    scene_now, scene_after = get_scene_timeline()
     scripted = scene_data.get("scripted_scene", {})
     duration_ms = max(1000, int(scripted.get("duration_ms", 666000)))
     tick_ms = max(100, min(1000, int(scripted.get("tick_ms", 250))))
@@ -14863,6 +15203,7 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
     ]
     late_hold_temp = max(0, min(255, int(late_hold.get("temp", 0))))
     late_hold_brightness = safe_brightness(late_hold.get("brillo", 255))
+    late_hold_fill_brightness = safe_brightness(late_hold.get("fill_brightness_before_thunder", 0))
     late_hold_preview_h = float(late_hold.get("preview_h", 34)) % 360
     late_thunder = scripted.get("late_thunder") or {}
     late_thunder_duration_ms = max(
@@ -14953,6 +15294,11 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
     for ip in target_ips:
         if ip not in dance_full_order_ips:
             dance_full_order_ips.append(ip)
+    dance_fixed_ips = {
+        ip
+        for lamp_id in dance.get("fixed_lamps") or []
+        if (ip := get_scripted_lamp_ip(lamp_id)) in target_ips
+    }
     dance_color_ips = {
         ip
         for lamp_id in dance_color_lamp_ids
@@ -14976,7 +15322,7 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
     all_scene_ips = list(dict.fromkeys(target_ips + puppet_ips))
     extra_puppet_ips = [ip for ip in puppet_ips if ip not in target_ips]
     if not all_scene_ips:
-        root.after(0, lambda: finalizar_escena(token, scene_name))
+        scene_after(0, lambda: finalizar_escena(token, scene_name))
         return True
 
     steps_by_ip = {}
@@ -15600,6 +15946,8 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
                     full_wave,
                     join_ramp,
                 )
+            if ip in dance_fixed_ips:
+                brightness = dance_peak_brightness
             if elapsed_ms >= dance_palette_start_ms and ip in dance_warm_ips:
                 apply_white(
                     ip,
@@ -15625,13 +15973,14 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
             apply_off(ip)
         sync_espacio_laberintos_current_state(all_scene_ips)
 
-    def apply_late_warm_hold():
+    def apply_late_warm_hold(fill_brightness=0):
         clear_manual_hold_override()
         for ip in target_ips:
-            if ip in late_hold_ips:
+            brightness = late_hold_brightness if ip in late_hold_ips else fill_brightness
+            if brightness > 0:
                 apply_white(
                     ip,
-                    late_hold_brightness,
+                    brightness,
                     temperature=late_hold_temp,
                     preview_h=late_hold_preview_h,
                 )
@@ -15678,7 +16027,7 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
         start_scene_progress(token, duration_ms / 1000.0, start_at_ms / 1000.0)
     except Exception:
         pass
-    start_time = time.monotonic() - (start_at_ms / 1000.0)
+    start_time = scene_now() - (start_at_ms / 1000.0)
 
     def finish():
         if fade_token[0] != token:
@@ -15689,85 +16038,85 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
     def tick():
         if fade_token[0] != token:
             return
-        elapsed_ms = int((time.monotonic() - start_time) * 1000)
+        elapsed_ms = int((scene_now() - start_time) * 1000)
         if elapsed_ms >= duration_ms:
             finish()
             return
         if elapsed_ms < initial_hold_ms:
             apply_initial_state()
-            root.after(max(1, initial_hold_ms - elapsed_ms), tick)
+            scene_after(max(1, initial_hold_ms - elapsed_ms), tick)
             return
         if elapsed_ms < impulse_start_ms:
             apply_progressive_warm(elapsed_ms)
-            root.after(min(tick_ms, max(1, impulse_start_ms - elapsed_ms)), tick)
+            scene_after(min(tick_ms, max(1, impulse_start_ms - elapsed_ms)), tick)
             return
         if elapsed_ms < impulse_end_ms:
             apply_rage_impulses(elapsed_ms)
-            root.after(impulse_tick_ms, tick)
+            scene_after(impulse_tick_ms, tick)
             return
         if elapsed_ms < calm_end_ms:
             apply_sax_calm(elapsed_ms)
-            root.after(min(tick_ms, max(1, collapse_start_ms - elapsed_ms)), tick)
+            scene_after(min(tick_ms, max(1, collapse_start_ms - elapsed_ms)), tick)
             return
         if elapsed_ms < collapse_end_ms:
             apply_collapse_pulses(elapsed_ms)
-            root.after(collapse_tick_ms, tick)
+            scene_after(collapse_tick_ms, tick)
             return
         if elapsed_ms < thunder_start_ms:
             apply_puppet_final(elapsed_ms)
             next_boundary_ms = thunder_start_ms
             if elapsed_ms < heartbeat_end_ms:
                 next_boundary_ms = min(next_boundary_ms, heartbeat_end_ms)
-            root.after(
+            scene_after(
                 min(puppet_tick_ms, max(1, next_boundary_ms - elapsed_ms)),
                 tick,
             )
             return
         if elapsed_ms < thunder_end_ms:
             apply_thunder(elapsed_ms, thunder_start_ms)
-            root.after(
+            scene_after(
                 min(55, max(1, thunder_end_ms - elapsed_ms)),
                 tick,
             )
             return
         if elapsed_ms < manual_start_ms:
             apply_blackout_between_phases()
-            root.after(min(tick_ms, max(1, manual_start_ms - elapsed_ms)), tick)
+            scene_after(min(tick_ms, max(1, manual_start_ms - elapsed_ms)), tick)
             return
         if elapsed_ms < manual_end_ms:
             prepare_manual_hold_window()
-            root.after(min(tick_ms, max(1, manual_end_ms - elapsed_ms)), tick)
+            scene_after(min(tick_ms, max(1, manual_end_ms - elapsed_ms)), tick)
             return
         if elapsed_ms < rebirth_start_ms:
             apply_blackout_between_phases()
-            root.after(min(tick_ms, max(1, rebirth_start_ms - elapsed_ms)), tick)
+            scene_after(min(tick_ms, max(1, rebirth_start_ms - elapsed_ms)), tick)
             return
         if elapsed_ms < dance_start_ms:
             apply_rebirth_sequence(elapsed_ms)
-            root.after(
+            scene_after(
                 min(rebirth_tick_ms, max(1, dance_start_ms - elapsed_ms)),
                 tick,
             )
             return
         if elapsed_ms < late_hold_start_ms:
             apply_dance(elapsed_ms)
-            root.after(
+            scene_after(
                 min(dance_tick_ms, max(1, late_hold_start_ms - elapsed_ms)),
                 tick,
             )
             return
-        for late_thunder_start_ms in late_thunder_starts_ms:
+        for index, late_thunder_start_ms in enumerate(late_thunder_starts_ms):
             late_thunder_end_ms = late_thunder_start_ms + late_thunder_duration_ms
             if elapsed_ms < late_thunder_start_ms:
-                apply_late_warm_hold()
-                root.after(
+                apply_late_warm_hold(late_hold_fill_brightness if index == 0 else 0)
+                scene_after(
                     min(tick_ms, max(1, late_thunder_start_ms - elapsed_ms)),
                     tick,
                 )
                 return
             if elapsed_ms < late_thunder_end_ms:
                 apply_thunder(elapsed_ms, late_thunder_start_ms)
-                root.after(
+                scene_after(
                     min(55, max(1, late_thunder_end_ms - elapsed_ms)),
                     tick,
                 )
@@ -15776,7 +16125,7 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
             apply_final_blue_hold()
         else:
             apply_late_warm_hold()
-        root.after(tick_ms, tick)
+        scene_after(tick_ms, tick)
 
     print(
         f"[ESCENA PROGRAMADA] {scene_name}: azul inicial 1 s | "
@@ -15792,11 +16141,12 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
         f"truenos tardíos {', '.join(f'{start / 1000:.3f}' for start in late_thunder_starts_ms)} s | "
         f"azul final {final_blue_start_ms / 1000:.3f}-{final_blue_end_ms / 1000:.1f} s"
     )
-    root.after(0, tick)
+    scene_after(0, tick)
     return True
 
 
 def run_scripted_separation_scene(scene_data, token, scene_name, start_at_ms=0):
+    scene_now, scene_after = get_scene_timeline()
     scripted = scene_data.get("scripted_scene", {})
     duration_ms = max(1000, int(scripted.get("duration_ms", 330000)))
     transition_ms = max(1, int(scripted.get("opening_transition_ms", 60000)))
@@ -15993,10 +16343,20 @@ def run_scripted_separation_scene(scene_data, token, scene_name, start_at_ms=0):
         puppet_breath_peak,
         safe_brightness(puppet_breath.get("brillo_min", 48)),
     )
+    puppet_hold_floor = min(
+        puppet_breath_peak,
+        safe_brightness(puppet_breath.get("white_hold_brightness_min", puppet_breath_floor)),
+    )
+    puppet_breath_decay = bool(puppet_breath.get("decay", True))
     puppet_breath_period_ms = max(
         2400,
         int(puppet_breath.get("period_ms", 8000)),
     )
+    puppet_end_look = puppet_breath.get("end_look") or {}
+    puppet_fade_start_ms = max(puppet_breath_start_ms, int(puppet_end_look.get("start_ms", puppet_breath_end_ms)))
+    puppet_end_h = float(puppet_end_look.get("h", puppet_breath_h)) % 360
+    puppet_end_s = max(0.0, min(1.0, float(puppet_end_look.get("s", puppet_breath_s))))
+    puppet_end_brightness = safe_brightness(puppet_end_look.get("brillo", 0))
     puppet_breath_finished = [False]
     blue_palette = []
     for color in blue_variations.get("palette") or []:
@@ -16036,10 +16396,26 @@ def run_scripted_separation_scene(scene_data, token, scene_name, start_at_ms=0):
         })
         target_ips.extend(zone_ips)
 
-    target_ips = list(dict.fromkeys(target_ips))
+    target_order = [
+        ip for lamp_id in scripted.get("target_lamps", [])
+        if (ip := get_scripted_lamp_ip(lamp_id)) in target_ips
+    ]
+    target_ips = list(dict.fromkeys(target_order + target_ips))
     if not target_ips:
-        root.after(0, lambda: finalizar_escena(token, scene_name))
+        scene_after(0, lambda: finalizar_escena(token, scene_name))
         return True
+
+    opening_white_ips = {
+        ip for lamp_id in scripted.get("opening_white_support_lamp_ids", [])
+        if (ip := get_scripted_lamp_ip(lamp_id)) in target_ips
+    }
+    opening_white_start_ms = max(0, int(scripted.get("opening_white_support_start_ms", 0)))
+    opening_white_fade_ms = max(0, int(scripted.get("opening_white_support_fade_ms", 0)))
+    opening_white_pending = opening_white_ips.copy()
+    colour_zones = [
+        dict(zone, ips=[ip for ip in zone["ips"] if ip not in opening_white_ips])
+        for zone in zones
+    ]
 
     blue_variation_ips = []
     for lamp_id in blue_variation_order_ids:
@@ -16065,6 +16441,16 @@ def run_scripted_separation_scene(scene_data, token, scene_name, start_at_ms=0):
     if puppet_breath_ip and puppet_breath_ip not in claimed_ips:
         claimed_ips.append(puppet_breath_ip)
     claim_lamps_for_manual_control(claimed_ips)
+
+    selective_white = white_target.get("lamp_brightness")
+    if isinstance(selective_white, dict):
+        white_levels = dict.fromkeys(target_ips, 0)
+        for lamp_id, brightness in selective_white.items():
+            ip = get_scripted_lamp_ip(lamp_id)
+            if ip in white_levels:
+                white_levels[ip] = safe_brightness(brightness)
+    else:
+        white_levels = dict.fromkeys(target_ips, white_brightness)
 
     def apply_zone_state(zone, hue, sat, brightness):
         brightness = safe_brightness(brightness)
@@ -16097,31 +16483,31 @@ def run_scripted_separation_scene(scene_data, token, scene_name, start_at_ms=0):
         else:
             send_color_to_lamps(live_ips, hue, sat, brightness)
 
-    def apply_white_state():
-        for ip in target_ips:
+    def apply_white_state(levels):
+        for ip, brightness in levels.items():
             if fade_token[0] != token or not lamp_status.get(ip, True):
                 continue
             panel = panels.get(ip)
-            selected_devices[ip].set(white_brightness > 0)
+            selected_devices[ip].set(brightness > 0)
             if panel is not None:
                 panel.last_mode = "white"
                 panel.mode_var.set("white")
                 panel.last_temp = white_temp
-                panel.last_brillo = white_brightness
+                panel.last_brillo = brightness
                 try:
                     panel.temp_var.set(white_temp)
-                    panel.brillo_var.set(white_brightness)
+                    panel.brillo_var.set(brightness)
                     panel.whitewheel_lamp.set_temp_value(white_temp)
                 except Exception:
                     pass
                 set_panel_mode(panel, "white", send=False)
                 update_panel_visual(panel)
-            if white_brightness > 0:
-                send_lamp_white_scene(ip, white_brightness, white_temp)
+            if brightness > 0:
+                send_lamp_white_scene(ip, brightness, white_temp)
             else:
                 send_off(ip)
-            update_lamp_state(ip, "white", white_preview_h, 0.0, white_temp, white_brightness)
-        sync_espacio_laberintos_current_state(target_ips)
+            update_lamp_state(ip, "white", white_preview_h, 0.0, white_temp, brightness)
+        sync_espacio_laberintos_current_state(levels)
 
     def apply_isolation_state(elapsed_ms):
         active_states = {}
@@ -16352,54 +16738,20 @@ def run_scripted_separation_scene(scene_data, token, scene_name, start_at_ms=0):
             update_lamp_state(ip, "colour", hue, saturation, 4000, brightness)
         sync_espacio_laberintos_current_state(target_ips)
 
-    def apply_puppet_breath(elapsed_ms):
-        if not puppet_breath_ip or elapsed_ms < puppet_breath_start_ms:
-            return
-        if elapsed_ms >= puppet_breath_end_ms:
-            if puppet_breath_finished[0]:
-                return
-            puppet_breath_finished[0] = True
-            selected_devices[puppet_breath_ip].set(False)
-            send_off(puppet_breath_ip)
-            update_lamp_state(
-                puppet_breath_ip,
-                "colour",
-                puppet_breath_h,
-                puppet_breath_s,
-                4000,
-                0,
-            )
-            sync_espacio_laberintos_current_state([puppet_breath_ip])
-            return
-
-        local_ms = elapsed_ms - puppet_breath_start_ms
-        progress = max(
-            0.0,
-            min(
-                1.0,
-                local_ms / max(1, puppet_breath_end_ms - puppet_breath_start_ms),
-            ),
-        )
-        decay = 1.0 - progress
-        wave = (1.0 + math.cos((local_ms / puppet_breath_period_ms) * math.pi * 2)) / 2.0
-        current_peak = puppet_breath_peak * decay
-        current_floor = puppet_breath_floor * decay
-        brightness = safe_brightness(
-            current_floor + ((current_peak - current_floor) * wave)
-        )
+    def apply_puppet_look(hue, saturation, brightness):
         panel = panels.get(puppet_breath_ip)
         selected_devices[puppet_breath_ip].set(brightness > 0)
         if panel is not None:
             panel.last_mode = "colour"
             panel.mode_var.set("colour")
-            panel.last_hue = puppet_breath_h
-            panel.last_sat = puppet_breath_s
+            panel.last_hue = hue
+            panel.last_sat = saturation
             panel.last_brillo = brightness
             try:
                 panel.brillo_var.set(brightness)
                 panel.colorwheel_lamp.set_color(
-                    puppet_breath_h,
-                    puppet_breath_s,
+                    hue,
+                    saturation,
                     max(0.01, brightness / 255),
                 )
             except Exception:
@@ -16409,8 +16761,8 @@ def run_scripted_separation_scene(scene_data, token, scene_name, start_at_ms=0):
         if brightness > 0:
             send_lamp_color_safe(
                 puppet_breath_ip,
-                puppet_breath_h,
-                puppet_breath_s,
+                hue,
+                saturation,
                 brightness,
             )
         else:
@@ -16418,12 +16770,35 @@ def run_scripted_separation_scene(scene_data, token, scene_name, start_at_ms=0):
         update_lamp_state(
             puppet_breath_ip,
             "colour",
-            puppet_breath_h,
-            puppet_breath_s,
+            hue,
+            saturation,
             4000,
             brightness,
         )
         sync_espacio_laberintos_current_state([puppet_breath_ip])
+
+    def apply_puppet_breath(elapsed_ms):
+        if not puppet_breath_ip or puppet_breath_finished[0] or elapsed_ms < puppet_breath_start_ms:
+            return
+        if elapsed_ms >= puppet_breath_end_ms:
+            puppet_breath_finished[0] = True
+            apply_puppet_look(puppet_end_h, puppet_end_s, puppet_end_brightness)
+            return
+
+        local_ms = elapsed_ms - puppet_breath_start_ms
+        progress = local_ms / (puppet_breath_end_ms - puppet_breath_start_ms)
+        decay = 1.0 - progress if puppet_breath_decay else 1.0
+        wave = (1.0 + math.cos((local_ms / puppet_breath_period_ms) * math.pi * 2)) / 2.0
+        floor = puppet_hold_floor if elapsed_ms >= white_end_ms else puppet_breath_floor
+        brightness = safe_brightness(interpolate_value(floor, puppet_breath_peak, wave) * decay)
+        colour_progress = max(0.0, min(1.0, (
+            (elapsed_ms - puppet_fade_start_ms) / max(1, puppet_breath_end_ms - puppet_fade_start_ms)
+        )))
+        apply_puppet_look(
+            interpolate_hue(puppet_breath_h, puppet_end_h, colour_progress),
+            interpolate_value(puppet_breath_s, puppet_end_s, colour_progress),
+            brightness,
+        )
 
     def blue_variation_state(index, elapsed_ms):
         local_ms = max(
@@ -16676,34 +17051,57 @@ def run_scripted_separation_scene(scene_data, token, scene_name, start_at_ms=0):
         apply_post_colour_state(post_blue_h, post_blue_s, post_blue_brightness)
         return max(1, duration_ms - elapsed_ms)
 
-    def apply_opening_progress(progress):
-        progress = max(0.0, min(1.0, float(progress)))
+    def opening_look_at(zone, elapsed_ms):
+        progress = max(0.0, min(1.0, elapsed_ms / transition_ms))
         eased = ease_in_out_sine(progress)
-        for zone in zones:
-            if eased < 0.34:
-                neutral_progress = ease_in_out_sine(eased / 0.34)
-                hue = initial_h
-                sat = interpolate_value(initial_s, opening_neutral_s, neutral_progress)
-            else:
-                colour_progress = (eased - 0.34) / 0.66
-                hue_progress = ease_in_out_sine(min(1.0, colour_progress / 0.35))
-                saturation_progress = ease_in_out_sine(
-                    max(0.0, min(1.0, (colour_progress - 0.35) / 0.65))
-                )
-                hue = interpolate_hue(initial_h, zone["h"], hue_progress)
-                sat = interpolate_value(opening_neutral_s, zone["s"], saturation_progress)
-            apply_zone_state(
-                zone,
-                hue,
-                sat,
-                interpolate_value(initial_brightness, zone["brillo"], eased),
+        if eased < 0.34:
+            neutral_progress = ease_in_out_sine(eased / 0.34)
+            hue = initial_h
+            sat = interpolate_value(initial_s, opening_neutral_s, neutral_progress)
+        else:
+            colour_progress = (eased - 0.34) / 0.66
+            hue_progress = ease_in_out_sine(min(1.0, colour_progress / 0.35))
+            saturation_progress = ease_in_out_sine(
+                max(0.0, min(1.0, (colour_progress - 0.35) / 0.65))
             )
+            hue = interpolate_hue(initial_h, zone["h"], hue_progress)
+            sat = interpolate_value(opening_neutral_s, zone["s"], saturation_progress)
+        return hue, sat, interpolate_value(initial_brightness, zone["brillo"], eased)
+
+    def apply_opening_support(elapsed_ms):
+        if not opening_white_pending or not opening_white_start_ms <= elapsed_ms < white_start_ms:
+            return
+        ready_ips = {ip for ip in opening_white_pending if lamp_status.get(ip, True)}
+        if not ready_ips:
+            return
+        local_ms = elapsed_ms - opening_white_start_ms
+        if local_ms >= opening_white_fade_ms:
+            apply_white_state(dict.fromkeys(ready_ips, white_brightness))
+            opening_white_pending.difference_update(ready_ips)
+            return
+        fade = ease_in_out_sine(local_ms / opening_white_fade_ms)
+        for zone in zones:
+            ips = [ip for ip in zone["ips"] if ip in ready_ips]
+            if not ips:
+                continue
+            hue, sat, brightness = opening_look_at(zone, opening_white_start_ms)
+            apply_zone_state(
+                {"ips": ips},
+                interpolate_hue(hue, white_preview_h, fade),
+                interpolate_value(sat, white_preview_s, fade),
+                interpolate_value(brightness, white_brightness, fade),
+            )
+
+    def apply_opening_progress(elapsed_ms):
+        opening_zones = zones if elapsed_ms < opening_white_start_ms else colour_zones
+        for zone in opening_zones:
+            apply_zone_state(zone, *opening_look_at(zone, elapsed_ms))
         sync_espacio_laberintos_current_state(target_ips)
 
     def apply_swap_progress(progress):
         progress = max(0.0, min(1.0, float(progress)))
         eased = ease_in_out_sine(progress)
-        for index, zone in enumerate(zones):
+        for index, zone in enumerate(colour_zones):
             opposite = zones[-(index + 1)] if len(zones) > 1 else zone
             apply_zone_state(
                 zone,
@@ -16716,7 +17114,8 @@ def run_scripted_separation_scene(scene_data, token, scene_name, start_at_ms=0):
     def apply_white_transition_progress(progress):
         progress = max(0.0, min(1.0, float(progress)))
         eased = ease_in_out_sine(progress)
-        for index, zone in enumerate(zones):
+        colour_states = {}
+        for index, zone in enumerate(colour_zones):
             source = zones[-(index + 1)] if len(zones) > 1 else zone
             if eased < 0.72:
                 desaturate = ease_in_out_sine(eased / 0.72)
@@ -16730,7 +17129,20 @@ def run_scripted_separation_scene(scene_data, token, scene_name, start_at_ms=0):
                 warm_progress = ease_in_out_sine((eased - 0.90) / 0.10)
                 hue = white_preview_h
                 sat = interpolate_value(opening_neutral_s, white_preview_s, warm_progress)
-            apply_zone_state(zone, hue, sat, white_brightness)
+            if not isinstance(selective_white, dict):
+                apply_zone_state(zone, hue, sat, white_brightness)
+                continue
+            for ip in zone["ips"]:
+                target = white_levels[ip]
+                lamp_h, lamp_s = (hue, sat) if target else (source["h"], source["s"])
+                colour_states[ip] = (lamp_h, lamp_s, interpolate_value(source["brillo"], target, eased))
+        if colour_states:
+            apply_individual_colour_states(colour_states)
+        if opening_white_ips:
+            apply_white_state({
+                ip: safe_brightness(interpolate_value(white_brightness, white_levels[ip], eased))
+                for ip in opening_white_ips
+            })
         sync_espacio_laberintos_current_state(target_ips)
 
     try:
@@ -16738,7 +17150,17 @@ def run_scripted_separation_scene(scene_data, token, scene_name, start_at_ms=0):
     except Exception:
         pass
 
-    start_time = time.monotonic() - (start_at_ms / 1000.0)
+    start_time = scene_now() - (start_at_ms / 1000.0)
+
+    def tick_puppet():
+        if fade_token[0] != token or not puppet_breath_ip or puppet_breath_finished[0]:
+            return
+        elapsed_ms = int((scene_now() - start_time) * 1000)
+        apply_puppet_breath(elapsed_ms)
+        if elapsed_ms < puppet_breath_start_ms:
+            scene_after(puppet_breath_start_ms - elapsed_ms, tick_puppet)
+        elif elapsed_ms < puppet_breath_end_ms:
+            scene_after(min(tick_ms, puppet_breath_end_ms - elapsed_ms), tick_puppet)
 
     def finish():
         if fade_token[0] != token:
@@ -16753,43 +17175,40 @@ def run_scripted_separation_scene(scene_data, token, scene_name, start_at_ms=0):
             apply_candle_final_state()
         else:
             apply_isolation_state(duration_ms)
+        apply_puppet_breath(duration_ms)
         finalizar_escena(token, scene_name)
 
     def tick():
         if fade_token[0] != token:
             return
-        elapsed_ms = int((time.monotonic() - start_time) * 1000)
-        apply_puppet_breath(elapsed_ms)
+        elapsed_ms = int((scene_now() - start_time) * 1000)
         if elapsed_ms >= duration_ms:
             finish()
             return
-        if elapsed_ms < transition_ms:
-            apply_opening_progress(elapsed_ms / transition_ms)
-            root.after(tick_ms, tick)
-            return
+        apply_opening_support(elapsed_ms)
         if elapsed_ms < swap_start_ms:
-            apply_opening_progress(1.0)
-            root.after(tick_ms, tick)
+            apply_opening_progress(elapsed_ms)
+            scene_after(tick_ms, tick)
             return
         if elapsed_ms < swap_end_ms:
             apply_swap_progress((elapsed_ms - swap_start_ms) / (swap_end_ms - swap_start_ms))
-            root.after(tick_ms, tick)
+            scene_after(tick_ms, tick)
             return
         if elapsed_ms < white_start_ms:
             apply_swap_progress(1.0)
-            root.after(tick_ms, tick)
+            scene_after(tick_ms, tick)
             return
         if elapsed_ms < white_end_ms:
             apply_white_transition_progress((elapsed_ms - white_start_ms) / (white_end_ms - white_start_ms))
-            root.after(tick_ms, tick)
+            scene_after(tick_ms, tick)
             return
         if elapsed_ms < isolation_start_ms:
-            apply_white_state()
-            root.after(max(1, isolation_start_ms - elapsed_ms), tick)
+            apply_white_state(white_levels)
+            scene_after(isolation_start_ms - elapsed_ms, tick)
             return
         if candle_start_ms <= elapsed_ms < candle_end_ms:
             candle_delay_ms = apply_candle_state(elapsed_ms)
-            root.after(
+            scene_after(
                 max(1, min(candle_delay_ms, candle_end_ms - elapsed_ms)),
                 tick,
             )
@@ -16797,7 +17216,7 @@ def run_scripted_separation_scene(scene_data, token, scene_name, start_at_ms=0):
 
         if post_candle_enabled and candle_end_ms <= elapsed_ms < duration_ms:
             post_delay_ms = apply_post_candle_timeline(elapsed_ms)
-            root.after(max(1, min(post_delay_ms, duration_ms - elapsed_ms)), tick)
+            scene_after(max(1, min(post_delay_ms, duration_ms - elapsed_ms)), tick)
             return
 
         apply_isolation_state(elapsed_ms)
@@ -16808,7 +17227,7 @@ def run_scripted_separation_scene(scene_data, token, scene_name, start_at_ms=0):
             for step in isolation_steps
         )
         if active_fade:
-            root.after(tick_ms, tick)
+            scene_after(tick_ms, tick)
             return
         next_step_ms = min(
             (
@@ -16818,7 +17237,7 @@ def run_scripted_separation_scene(scene_data, token, scene_name, start_at_ms=0):
             ),
             default=duration_ms,
         )
-        root.after(max(1, min(duration_ms, next_step_ms) - elapsed_ms), tick)
+        scene_after(max(1, min(duration_ms, next_step_ms) - elapsed_ms), tick)
 
     print(
         f"[ESCENA PROGRAMADA] {scene_name}: separación por zonas durante {transition_ms} ms | "
@@ -16827,11 +17246,13 @@ def run_scripted_separation_scene(scene_data, token, scene_name, start_at_ms=0):
             for zone in zones
         )
     )
+    tick_puppet()
     tick()
     return True
 
 
 def run_scripted_maria_birth_scene(scene_data, token, scene_name, start_at_ms=0):
+    scene_now, scene_after = get_scene_timeline()
     scripted = scene_data.get("scripted_scene", {})
     duration_ms = int(scripted.get("duration_ms", 37000))
     start_at_ms = max(0, min(max(0, duration_ms - 1), int(start_at_ms or 0)))
@@ -16849,12 +17270,12 @@ def run_scripted_maria_birth_scene(scene_data, token, scene_name, start_at_ms=0)
     pulse_ms = max(120, int(scripted.get("pulse_ms", 620)))
     rest_ms = max(80, int(scripted.get("rest_ms", 170)))
 
-    all_ips = [ip for ip in get_sequence_ordered_lamp_ips() if lamp_status.get(ip, True)]
+    all_ips = [ip for ip in get_sequence_ordered_lamp_ips(SCENE_LAMP_IPS) if lamp_status.get(ip, True)]
     bichos_ips = [ip for ip in all_ips if get_lamp_group(ip) == "efectos"]
     atmosphere_ips = [ip for ip in all_ips if get_lamp_group(ip) == "atmosfera"]
     target_ips = list(dict.fromkeys(all_ips))
     if not target_ips:
-        root.after(0, lambda: finalizar_escena(token, scene_name))
+        scene_after(0, lambda: finalizar_escena(token, scene_name))
         return True
 
     claim_lamps_for_manual_control(target_ips)
@@ -16927,7 +17348,7 @@ def run_scripted_maria_birth_scene(scene_data, token, scene_name, start_at_ms=0)
 
     def run_l18_to_l20_opening():
         l18_ip = get_scripted_lamp_ip(scripted.get("opening_fade_out_lamp", "L18"))
-        l20_ip = get_scripted_lamp_ip(scripted.get("opening_entry_lamp", "L20"))
+        l20_ip = get_scripted_lamp_ip(scripted.get("opening_entry_lamp", ""))
         fade_out_ms = max(1, int(scripted.get("opening_fade_out_ms", 5000)))
         l20_temp = int(scripted.get("opening_l20_temp", warm_temp))
         l20_brightness = safe_brightness(scripted.get("opening_l20_brightness", 8))
@@ -16935,7 +17356,7 @@ def run_scripted_maria_birth_scene(scene_data, token, scene_name, start_at_ms=0)
         follow_entries = scripted.get("opening_follow_entries") or []
         dynamic_start_ms = max(0, int(scripted.get("opening_dynamic_start_ms", 28000)))
         dynamic_end_ms = max(dynamic_start_ms, int(scripted.get("opening_dynamic_end_ms", 40000)))
-        heartbeat_lamp_id = str(scripted.get("opening_heartbeat_lamp", "L20")).strip().upper()
+        heartbeat_lamp_id = str(scripted.get("opening_heartbeat_lamp", "")).strip().upper()
         heartbeat_hue = int(scripted.get("opening_heartbeat_hue", 0)) % 360
         heartbeat_sat = max(0.0, min(1.0, float(scripted.get("opening_heartbeat_sat", 1.0))))
         heartbeat_low = safe_brightness(scripted.get("opening_heartbeat_low", 2))
@@ -17184,6 +17605,16 @@ def run_scripted_maria_birth_scene(scene_data, token, scene_name, start_at_ms=0)
             final_warm_low,
             safe_brightness(scripted.get("opening_final_warm_peak", 255)),
         )
+        support_config = scripted.get("opening_fixed_support") or {}
+        support_start_ms = max(
+            neural_expansion_end_ms, int(support_config.get("start_ms", duration_ms)),
+        )
+        support_ips = {
+            lamp_id: ip
+            for lamp_id in dict.fromkeys(support_config.get("lamps", []))
+            if lamp_id in neural_expanded_lamp_ids and (ip := get_scripted_lamp_ip(lamp_id))
+        }
+        support_looks = {}
         tension_last_state = [None]
         post_others_state = [None]
         neural_lamp_id_set = set(neural_lamp_ids) | set(neural_expanded_lamp_ids)
@@ -17259,7 +17690,7 @@ def run_scripted_maria_birth_scene(scene_data, token, scene_name, start_at_ms=0)
         def force_expansion_lamps_off():
             if fade_token[0] != token:
                 return
-            absolute_ms = int((time.monotonic() - start_time) * 1000)
+            absolute_ms = int((scene_now() - start_time) * 1000)
             if absolute_ms >= neural_expansion_start_ms:
                 return
             changed_ips = []
@@ -17271,10 +17702,28 @@ def run_scripted_maria_birth_scene(scene_data, token, scene_name, start_at_ms=0)
             if changed_ips:
                 sync_espacio_laberintos_current_state(changed_ips)
 
+        def apply_fixed_support(colour, temp):
+            changed_ips = []
+            look = (colour, temp)
+            for ip in support_ips.values():
+                if not lamp_status.get(ip, True):
+                    support_looks.pop(ip, None)
+                    continue
+                if support_looks.get(ip) == look:
+                    continue
+                support_looks[ip] = look
+                if colour is None:
+                    set_panel_white(ip, 255, temp)
+                else:
+                    hue, sat = colour
+                    set_panel_colour(ip, hue, sat, 255)
+                changed_ips.append(ip)
+            return changed_ips
+
         def tick_opening():
             if fade_token[0] != token:
                 return
-            absolute_ms = int((time.monotonic() - start_time) * 1000)
+            absolute_ms = int((scene_now() - start_time) * 1000)
             if absolute_ms >= duration_ms:
                 final_ips = []
                 for lamp_id in final_strobe_lamp_ids:
@@ -17285,7 +17734,7 @@ def run_scripted_maria_birth_scene(scene_data, token, scene_name, start_at_ms=0)
                 if final_ips:
                     sync_espacio_laberintos_current_state(final_ips)
                     for delay in (280, 760):
-                        root.after(
+                        scene_after(
                             delay,
                             lambda ips=list(final_ips): [send_off(ip) for ip in ips],
                         )
@@ -17300,6 +17749,9 @@ def run_scripted_maria_birth_scene(scene_data, token, scene_name, start_at_ms=0)
             )
             post_strobe_phase = dynamic_active and absolute_ms >= post_strobe_start_ms
             final_warm_phase = dynamic_active and absolute_ms >= final_warm_start_ms
+            fixed_lamps = support_ips if (
+                dynamic_active and support_start_ms <= absolute_ms < post_strobe_start_ms
+            ) else {}
             changed_ips = []
 
             follow_changed = []
@@ -17400,7 +17852,22 @@ def run_scripted_maria_birth_scene(scene_data, token, scene_name, start_at_ms=0)
                     if accelerated_heartbeat_phase
                     else heartbeat_period_ms
                 )
-                if heartbeat_ip and lamp_status.get(heartbeat_ip, True) and not final_strobe_phase:
+                if fixed_lamps:
+                    if final_strobe_phase:
+                        support_colour = (final_strobe_yellow_hue, final_strobe_yellow_sat)
+                    elif intensified_phase:
+                        support_colour = (intensified_hue, intensified_sat)
+                    elif tension_phase:
+                        support_colour = (tension_hue, tension_sat)
+                    else:
+                        support_colour = None
+                    support_temp = breathing_temp if breathing_phase else warm_reverse_temp_values[0]
+                    changed_ips.extend(apply_fixed_support(support_colour, support_temp))
+
+                if (
+                    heartbeat_ip and lamp_status.get(heartbeat_ip, True)
+                    and not final_strobe_phase and heartbeat_lamp_id not in fixed_lamps
+                ):
                     heartbeat_white_mode = False
                     heartbeat_phase = (
                         heartbeat_elapsed_ms % current_heartbeat_period_ms
@@ -17536,7 +18003,7 @@ def run_scripted_maria_birth_scene(scene_data, token, scene_name, start_at_ms=0)
                         tension_last_state[0] = tension_state
                         changed_ips.extend(
                             set_group_colour(
-                                final_strobe_lamp_ids,
+                                [lamp_id for lamp_id in final_strobe_lamp_ids if lamp_id not in fixed_lamps],
                                 current_hue,
                                 current_sat,
                                 tension_brightness,
@@ -17575,7 +18042,7 @@ def run_scripted_maria_birth_scene(scene_data, token, scene_name, start_at_ms=0)
                         tension_last_state[0] = tension_state
                         changed_ips.extend(
                             set_group_colour(
-                                neural_expanded_lamp_ids,
+                                [lamp_id for lamp_id in neural_expanded_lamp_ids if lamp_id not in fixed_lamps],
                                 current_hue,
                                 current_sat,
                                 tension_brightness,
@@ -17590,6 +18057,8 @@ def run_scripted_maria_birth_scene(scene_data, token, scene_name, start_at_ms=0)
                         (breathing_peak - breathing_low) * breathing_envelope
                     )
                     for lamp_id in neural_expanded_lamp_ids:
+                        if lamp_id in fixed_lamps:
+                            continue
                         ip = get_scripted_lamp_ip(lamp_id)
                         if ip and lamp_status.get(ip, True):
                             set_panel_white(ip, breathing_brightness, breathing_temp)
@@ -17612,6 +18081,8 @@ def run_scripted_maria_birth_scene(scene_data, token, scene_name, start_at_ms=0)
                         len(active_neural_lamp_ids) * neural_step_ms,
                     )
                     for index, lamp_id in enumerate(active_neural_lamp_ids):
+                        if lamp_id in fixed_lamps:
+                            continue
                         ip = get_scripted_lamp_ip(lamp_id)
                         if not ip or not lamp_status.get(ip, True):
                             continue
@@ -17668,18 +18139,18 @@ def run_scripted_maria_birth_scene(scene_data, token, scene_name, start_at_ms=0)
             if changed_ips:
                 sync_espacio_laberintos_current_state(changed_ips)
 
-            root.after(tension_tick_ms if tension_phase else tick_ms, tick_opening)
+            scene_after(tension_tick_ms if tension_phase else tick_ms, tick_opening)
 
         if start_at_ms < neural_expansion_start_ms:
             force_expansion_lamps_off()
-            root.after(350, force_expansion_lamps_off)
-            root.after(900, force_expansion_lamps_off)
+            scene_after(350, force_expansion_lamps_off)
+            scene_after(900, force_expansion_lamps_off)
         tick_opening()
 
     def fade_in_tick():
         if fade_token[0] != token:
             return
-        elapsed_ms = int((time.monotonic() - start_time) * 1000)
+        elapsed_ms = int((scene_now() - start_time) * 1000)
         if elapsed_ms >= fade_in_ms:
             for ip in target_ips:
                 set_panel_white(ip, warm_brightness)
@@ -17691,7 +18162,7 @@ def run_scripted_maria_birth_scene(scene_data, token, scene_name, start_at_ms=0)
         for ip in target_ips:
             set_panel_white(ip, brightness)
         sync_espacio_laberintos_current_state(target_ips)
-        root.after(tick_ms, fade_in_tick)
+        scene_after(tick_ms, fade_in_tick)
 
     neuron_paths = scripted.get("neuron_paths") or [
         ["L9", "L10", "L11", "L12", "L13", "L14", "L15", "L16"],
@@ -17738,7 +18209,7 @@ def run_scripted_maria_birth_scene(scene_data, token, scene_name, start_at_ms=0)
     def neuron_tick():
         if fade_token[0] != token:
             return
-        absolute_ms = int((time.monotonic() - start_time) * 1000)
+        absolute_ms = int((scene_now() - start_time) * 1000)
         if absolute_ms >= neuron_end_ms:
             for ip in target_ips:
                 set_panel_white(ip, warm_brightness)
@@ -17768,33 +18239,34 @@ def run_scripted_maria_birth_scene(scene_data, token, scene_name, start_at_ms=0)
                 set_panel_white(ip, pulse_low + ((warm_brightness - pulse_low) * 0.22 * drift))
             changed_ips.append(ip)
         sync_espacio_laberintos_current_state(changed_ips)
-        root.after(tick_ms, neuron_tick)
+        scene_after(tick_ms, neuron_tick)
 
     try:
         start_scene_progress(token, duration_ms / 1000.0, start_at_ms / 1000.0)
     except Exception:
         pass
 
-    start_time = time.monotonic() - (start_at_ms / 1000.0)
+    start_time = scene_now() - (start_at_ms / 1000.0)
     if scripted.get("opening_mode") == "l18_fadeout_l20_low":
         run_l18_to_l20_opening()
-        print(f"[ESCENA PROGRAMADA] {scene_name}: apertura L18 fade out -> L20 calida baja")
+        print(f"[ESCENA PROGRAMADA] {scene_name}: apertura con fade out de L18")
         return True
 
     if start_at_ms < fade_in_ms:
         fade_in_tick()
-        root.after(max(0, neuron_start_ms - start_at_ms), neuron_tick)
+        scene_after(max(0, neuron_start_ms - start_at_ms), neuron_tick)
     else:
         for ip in target_ips:
             set_panel_white(ip, warm_brightness)
         neuron_tick()
 
-    root.after(max(duration_ms - start_at_ms, 1), lambda: finalizar_escena(token, scene_name))
+    scene_after(max(duration_ms - start_at_ms, 1), lambda: finalizar_escena(token, scene_name))
     print(f"[ESCENA PROGRAMADA] {scene_name}: parto de Maria primer tramo neuronal")
     return True
 
 
 def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0):
+    scene_now, scene_after = get_scene_timeline()
     scripted = scene_data.get("scripted_scene", {})
     duration_ms = max(1000, int(scripted.get("duration_ms", 390281)))
     start_at_ms = max(0, min(max(0, duration_ms - 1), int(start_at_ms or 0)))
@@ -17810,7 +18282,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
     ]
     off_lamp_ids = [
         str(lamp_id)
-        for lamp_id in opening.get("off_lamps") or ["L8", "L19", "L20"]
+        for lamp_id in opening.get("off_lamps") or ["L8"]
     ]
     warm = opening.get("warm") or {}
     warm_temp = max(0, min(255, int(warm.get("temp", 0))))
@@ -17854,7 +18326,11 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
     first_group_brightness = safe_brightness(
         first_group.get("brillo", survivor_target_brightness)
     )
+    opening_duet = scripted.get("opening_duet") or {}
+    duet_at_ms = max(opening_fade_duration_ms, int(opening_duet.get("at_ms", first_group_at_ms)))
+    duet_ip = get_scripted_lamp_ip(opening_duet.get("lamp", ""))
     l17_blue_change = scripted.get("l17_blue_change") or {}
+    l17_blue_lead_in = bool(l17_blue_change.get("lead_in", False))
     l17_blue_at_ms = max(
         first_group_at_ms,
         int(l17_blue_change.get("at_ms", 48000)),
@@ -18012,7 +18488,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
         for lamp_id in red_impact.get("expansion_lamps")
         or [
             "L9", "L10", "L11", "L12", "L13", "L14",
-            "L15", "L16", "L17", "L18", "L19", "L20",
+            "L15", "L16", "L17", "L18",
         ]
     ]
     red_impact_return_fade_ms = max(
@@ -18070,6 +18546,10 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
         post_impact_start_ms + 1,
         int(post_impact_transition.get("end_ms", 323281)),
     )
+    post_impact_span_ms = post_impact_end_ms - post_impact_start_ms
+    post_impact_brightness_rise_ms = max(
+        1, min(post_impact_span_ms, int(post_impact_transition.get("brightness_rise_ms", post_impact_span_ms))),
+    )
     post_impact_tick_ms = max(
         80,
         min(500, int(post_impact_transition.get("tick_ms", 180))),
@@ -18079,7 +18559,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
         for lamp_id in post_impact_transition.get("lamps")
         or [
             "L9", "L10", "L11", "L12", "L13",
-            "L17", "L18", "L19", "L20",
+            "L17", "L18",
         ]
     ]
     post_impact_off_lamp_ids = [
@@ -18110,6 +18590,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
         min(250, int(l8_heartbeat.get("tick_ms", 70))),
     )
     l8_heartbeat_period_ms = max(400, int(l8_heartbeat.get("period_ms", 1000)))
+    l8_breathing = l8_heartbeat.get("shape") == "breath"
     l8_heartbeat_lamp_id = str(l8_heartbeat.get("lamp", "L8"))
     l8_heartbeat_hue = float(l8_heartbeat.get("h", 294)) % 360
     l8_heartbeat_saturation = max(
@@ -18143,6 +18624,8 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
     )
     active_wave_min = safe_brightness(active_wave.get("brillo_min", 35))
     active_wave_max = safe_brightness(active_wave.get("brillo_max", 180))
+    active_wave_entry_ms = max(0, int(active_wave.get("entry_ms", 0)))
+    active_wave_fixed_ids = {str(lamp_id) for lamp_id in active_wave.get("fixed_lamps", [])}
     final_transition = scripted.get("final_transition") or {}
     final_transition_start_ms = max(
         active_wave_end_ms,
@@ -18164,7 +18647,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
     final_off_lamp_ids = [
         str(lamp_id)
         for lamp_id in final_transition.get("off_lamps")
-        or ["L8", "L9", "L10", "L11", "L12", "L16", "L17", "L18", "L19", "L20"]
+        or ["L8", "L9", "L10", "L11", "L12", "L16", "L17", "L18"]
     ]
     final_target = final_transition.get("target") or {}
     final_target_hue = float(final_target.get("h", 295)) % 360
@@ -18173,6 +18656,10 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
         min(1.0, float(final_target.get("s", 0.23))),
     )
     final_target_brightness = safe_brightness(final_target.get("brillo", 180))
+    final_peak_brightness = final_transition.get("peak_brightness")
+    if final_peak_brightness is not None:
+        final_peak_brightness = safe_brightness(final_peak_brightness)
+    final_peak_progress = max(0.01, min(0.99, float(final_transition.get("peak_progress", 0.6))))
 
     warm_ips = {
         ip
@@ -18261,6 +18748,10 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
     active_wave_positions = {
         ip: position for position, (_, ip) in enumerate(active_wave_entries)
     }
+    active_wave_fixed_positions = {
+        position for position, (lamp_id, _) in enumerate(active_wave_entries)
+        if lamp_id in active_wave_fixed_ids
+    }
     final_target_ips = {
         ip
         for lamp_id in final_target_lamp_ids
@@ -18285,7 +18776,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
         )
     )
     if not all_scene_ips:
-        root.after(0, lambda: finalizar_escena(token, scene_name))
+        scene_after(0, lambda: finalizar_escena(token, scene_name))
         return True
 
     claim_lamps_for_manual_control(all_scene_ips)
@@ -18412,7 +18903,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
             apply_off_state(ip)
         sync_espacio_laberintos_current_state(all_scene_ips)
 
-    def apply_opening_final():
+    def apply_opening_final(include_duet=False):
         for ip in warm_ips | blue_ips:
             if ip == survivor_ip:
                 apply_colour(
@@ -18421,6 +18912,8 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
                     survivor_target_saturation,
                     survivor_target_brightness,
                 )
+            elif include_duet and ip == duet_ip:
+                apply_colour(ip, first_group_hue, first_group_saturation, first_group_brightness)
             else:
                 apply_off_state(ip)
         for ip in off_ips:
@@ -18432,7 +18925,9 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
         if survivor_ip is not None:
             active_ips.add(survivor_ip)
         for ip in warm_ips | blue_ips:
-            if ip in active_ips:
+            if l17_blue_lead_in and ip in l17_blue_ips:
+                apply_colour(ip, *l17_blue_palette[0])
+            elif ip in active_ips:
                 apply_colour(
                     ip,
                     first_group_hue,
@@ -18580,6 +19075,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
     def apply_post_impact_transition_state(progress):
         progress = min(1.0, max(0.0, float(progress)))
         eased = ease_in_out_sine(progress)
+        brightness_progress = min(1.0, progress * (post_impact_span_ms / post_impact_brightness_rise_ms))
         hue = interpolate_hue(red_impact_hue, post_impact_target_hue, eased)
         saturation = interpolate_value(
             red_impact_saturation,
@@ -18589,7 +19085,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
         brightness = interpolate_value(
             red_impact_final_brightness,
             post_impact_target_brightness,
-            eased,
+            ease_in_out_sine(brightness_progress),
         )
         for ip in post_impact_ips:
             apply_colour(ip, hue, saturation, brightness)
@@ -18601,6 +19097,14 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
 
     def heartbeat_brightness(elapsed_ms):
         phase = ((elapsed_ms - l8_heartbeat_start_ms) % l8_heartbeat_period_ms) / l8_heartbeat_period_ms
+        if l8_breathing:
+            if phase < 0.40:
+                rise = ease_in_out_sine(phase / 0.40)
+                return interpolate_value(l8_heartbeat_min, l8_heartbeat_max, rise)
+            if phase < 0.45:
+                return l8_heartbeat_max
+            fall = ease_in_out_sine((phase - 0.45) / 0.55)
+            return interpolate_value(l8_heartbeat_max, l8_heartbeat_min, fall)
         if phase < 0.12:
             local = ease_in_out_sine(phase / 0.12)
             return interpolate_value(l8_heartbeat_min, l8_heartbeat_max, local)
@@ -18616,13 +19120,20 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
         return l8_heartbeat_min
 
     def active_wave_brightness(position, elapsed_ms):
+        if position in active_wave_fixed_positions:
+            return active_wave_max
         count = max(1, len(active_wave_entries))
+        local_ms = elapsed_ms - active_wave_start_ms
         phase = (
-            ((elapsed_ms - active_wave_start_ms) / active_wave_period_ms)
+            (local_ms / active_wave_period_ms)
             - (position / count)
         ) % 1.0
         wave = (math.sin(phase * math.tau) + 1.0) / 2.0
-        return interpolate_value(active_wave_min, active_wave_max, wave ** 1.8)
+        brightness = interpolate_value(active_wave_min, active_wave_max, wave ** 1.8)
+        if active_wave_entry_ms > 0 and local_ms < active_wave_entry_ms:
+            entry = ease_in_out_sine(max(0, local_ms) / active_wave_entry_ms)
+            brightness = interpolate_value(post_impact_target_brightness, brightness, entry)
+        return brightness
 
     def apply_active_wave_state(elapsed_ms):
         for position, (_, ip) in enumerate(active_wave_entries):
@@ -18654,6 +19165,14 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
                     position,
                     active_wave_end_ms,
                 )
+            if final_peak_brightness is None:
+                brightness = interpolate_value(source_brightness, final_target_brightness, eased)
+            elif progress < final_peak_progress:
+                rise = ease_in_out_sine(progress / final_peak_progress)
+                brightness = interpolate_value(source_brightness, final_peak_brightness, rise)
+            else:
+                settle = ease_in_out_sine((progress - final_peak_progress) / (1.0 - final_peak_progress))
+                brightness = interpolate_value(final_peak_brightness, final_target_brightness, settle)
             apply_colour(
                 ip,
                 interpolate_hue(source_hue, final_target_hue, eased),
@@ -18662,11 +19181,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
                     final_target_saturation,
                     eased,
                 ),
-                interpolate_value(
-                    source_brightness,
-                    final_target_brightness,
-                    eased,
-                ),
+                brightness,
             )
         for ip in final_off_ips:
             position = active_wave_positions.get(ip)
@@ -18699,17 +19214,17 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
             return
         finalizar_escena(token, scene_name)
 
-    start_time = time.monotonic() - (start_at_ms / 1000.0)
+    start_time = scene_now() - (start_at_ms / 1000.0)
 
     def opening_fade_tick():
         if fade_token[0] != token:
             return
-        elapsed_ms = int((time.monotonic() - start_time) * 1000)
+        elapsed_ms = int((scene_now() - start_time) * 1000)
         if elapsed_ms >= opening_fade_duration_ms:
             apply_opening_final()
             return
         apply_opening_frame(elapsed_ms)
-        root.after(
+        scene_after(
             min(
                 opening_fade_tick_ms,
                 max(1, opening_fade_duration_ms - elapsed_ms),
@@ -18722,12 +19237,18 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
             return
         apply_first_group_state()
 
+    def activate_duet():
+        if fade_token[0] != token:
+            return
+        apply_colour(duet_ip, first_group_hue, first_group_saturation, first_group_brightness)
+        sync_espacio_laberintos_current_state([duet_ip])
+
     def l17_blue_wave_tick():
         if fade_token[0] != token:
             return
-        elapsed_ms = int((time.monotonic() - start_time) * 1000)
+        elapsed_ms = int((scene_now() - start_time) * 1000)
         if elapsed_ms < l17_blue_at_ms:
-            root.after(max(1, l17_blue_at_ms - elapsed_ms), l17_blue_wave_tick)
+            scene_after(max(1, l17_blue_at_ms - elapsed_ms), l17_blue_wave_tick)
             return
         if elapsed_ms >= l17_blue_end_ms:
             apply_l17_blue_state()
@@ -18747,7 +19268,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
             interpolate_value(current[1], following[1], local_progress),
             interpolate_value(current[2], following[2], local_progress),
         )
-        root.after(
+        scene_after(
             min(l17_blue_tick_ms, max(1, l17_blue_end_ms - elapsed_ms)),
             l17_blue_wave_tick,
         )
@@ -18775,9 +19296,9 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
     def red_tension_tick():
         if fade_token[0] != token:
             return
-        elapsed_ms = int((time.monotonic() - start_time) * 1000)
+        elapsed_ms = int((scene_now() - start_time) * 1000)
         if elapsed_ms < red_tension_start_ms:
-            root.after(max(1, red_tension_start_ms - elapsed_ms), red_tension_tick)
+            scene_after(max(1, red_tension_start_ms - elapsed_ms), red_tension_tick)
             return
         if elapsed_ms >= red_tension_end_ms:
             red_impact_tick()
@@ -18787,7 +19308,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
             / (red_tension_end_ms - red_tension_start_ms)
         )
         apply_red_tension_state(progress)
-        root.after(
+        scene_after(
             min(red_tension_tick_ms, max(1, red_tension_end_ms - elapsed_ms)),
             red_tension_tick,
         )
@@ -18795,15 +19316,15 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
     def red_impact_tick():
         if fade_token[0] != token:
             return
-        elapsed_ms = int((time.monotonic() - start_time) * 1000)
+        elapsed_ms = int((scene_now() - start_time) * 1000)
         if elapsed_ms < red_impact_start_ms:
-            root.after(max(1, red_impact_start_ms - elapsed_ms), red_impact_tick)
+            scene_after(max(1, red_impact_start_ms - elapsed_ms), red_impact_tick)
             return
         if elapsed_ms >= red_impact_end_ms:
             post_impact_transition_tick()
             return
         apply_red_impact_state(elapsed_ms - red_impact_start_ms)
-        root.after(
+        scene_after(
             min(red_impact_tick_ms, max(1, red_impact_end_ms - elapsed_ms)),
             red_impact_tick,
         )
@@ -18811,9 +19332,9 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
     def post_impact_transition_tick():
         if fade_token[0] != token:
             return
-        elapsed_ms = int((time.monotonic() - start_time) * 1000)
+        elapsed_ms = int((scene_now() - start_time) * 1000)
         if elapsed_ms < post_impact_start_ms:
-            root.after(
+            scene_after(
                 max(1, post_impact_start_ms - elapsed_ms),
                 post_impact_transition_tick,
             )
@@ -18827,7 +19348,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
             / (post_impact_end_ms - post_impact_start_ms)
         )
         apply_post_impact_transition_state(progress)
-        root.after(
+        scene_after(
             min(post_impact_tick_ms, max(1, post_impact_end_ms - elapsed_ms)),
             post_impact_transition_tick,
         )
@@ -18835,9 +19356,9 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
     def l8_heartbeat_tick():
         if fade_token[0] != token:
             return
-        elapsed_ms = int((time.monotonic() - start_time) * 1000)
+        elapsed_ms = int((scene_now() - start_time) * 1000)
         if elapsed_ms < l8_heartbeat_start_ms:
-            root.after(
+            scene_after(
                 max(1, l8_heartbeat_start_ms - elapsed_ms),
                 l8_heartbeat_tick,
             )
@@ -18856,7 +19377,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
                 heartbeat_brightness(elapsed_ms),
             )
             sync_espacio_laberintos_current_state({l8_heartbeat_ip})
-        root.after(
+        scene_after(
             min(
                 l8_heartbeat_tick_ms,
                 max(1, l8_heartbeat_end_ms - elapsed_ms),
@@ -18867,9 +19388,9 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
     def active_wave_tick():
         if fade_token[0] != token:
             return
-        elapsed_ms = int((time.monotonic() - start_time) * 1000)
+        elapsed_ms = int((scene_now() - start_time) * 1000)
         if elapsed_ms < active_wave_start_ms:
-            root.after(
+            scene_after(
                 max(1, active_wave_start_ms - elapsed_ms),
                 active_wave_tick,
             )
@@ -18878,7 +19399,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
             final_transition_tick()
             return
         apply_active_wave_state(elapsed_ms)
-        root.after(
+        scene_after(
             min(active_wave_tick_ms, max(1, active_wave_end_ms - elapsed_ms)),
             active_wave_tick,
         )
@@ -18886,9 +19407,9 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
     def final_transition_tick():
         if fade_token[0] != token:
             return
-        elapsed_ms = int((time.monotonic() - start_time) * 1000)
+        elapsed_ms = int((scene_now() - start_time) * 1000)
         if elapsed_ms < final_transition_start_ms:
-            root.after(
+            scene_after(
                 max(1, final_transition_start_ms - elapsed_ms),
                 final_transition_tick,
             )
@@ -18901,7 +19422,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
             / (final_transition_end_ms - final_transition_start_ms)
         )
         apply_final_transition_state(progress)
-        root.after(
+        scene_after(
             min(
                 final_transition_tick_ms,
                 max(1, final_transition_end_ms - elapsed_ms),
@@ -18912,7 +19433,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
     if start_at_ms < opening_fade_duration_ms:
         opening_fade_tick()
     elif start_at_ms < first_group_at_ms:
-        apply_opening_final()
+        apply_opening_final(include_duet=start_at_ms >= duet_at_ms)
     elif start_at_ms < l17_blue_at_ms:
         apply_first_group_state()
     elif start_at_ms < l17_blue_end_ms:
@@ -18952,29 +19473,31 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
         final_transition_tick()
     else:
         apply_final_transition_state(1.0)
+    if duet_ip and start_at_ms < duet_at_ms < first_group_at_ms:
+        scene_after(duet_at_ms - start_at_ms, activate_duet)
     if start_at_ms < first_group_at_ms:
-        root.after(max(1, first_group_at_ms - start_at_ms), activate_first_group)
+        scene_after(max(1, first_group_at_ms - start_at_ms), activate_first_group)
     if start_at_ms < l17_blue_at_ms:
-        root.after(max(1, l17_blue_at_ms - start_at_ms), l17_blue_wave_tick)
+        scene_after(max(1, l17_blue_at_ms - start_at_ms), l17_blue_wave_tick)
     if start_at_ms < blue_expansion_at_ms:
-        root.after(max(1, blue_expansion_at_ms - start_at_ms), activate_blue_expansion)
+        scene_after(max(1, blue_expansion_at_ms - start_at_ms), activate_blue_expansion)
     if start_at_ms < warm_group_at_ms:
-        root.after(max(1, warm_group_at_ms - start_at_ms), activate_warm_group)
+        scene_after(max(1, warm_group_at_ms - start_at_ms), activate_warm_group)
     if start_at_ms < warm_group_restore_at_ms:
-        root.after(
+        scene_after(
             max(1, warm_group_restore_at_ms - start_at_ms),
             restore_pre_warm_group,
         )
     if start_at_ms < unify_l16_at_ms:
-        root.after(max(1, unify_l16_at_ms - start_at_ms), activate_unify_l16)
+        scene_after(max(1, unify_l16_at_ms - start_at_ms), activate_unify_l16)
     if start_at_ms < red_tension_start_ms:
-        root.after(max(1, red_tension_start_ms - start_at_ms), red_tension_tick)
-    root.after(max(1, duration_ms - start_at_ms), finish)
+        scene_after(max(1, red_tension_start_ms - start_at_ms), red_tension_tick)
+    scene_after(max(1, duration_ms - start_at_ms), finish)
     print(
         f"[ESCENA PROGRAMADA] {scene_name}: continuidad de 6C-M1 | fade 10 s | "
-        f"grupo L16/L17/L15/L13/L12 en {first_group_at_ms / 1000:.3f} s | "
+        f"grupo {', '.join(first_group_lamp_ids)} en {first_group_at_ms / 1000:.3f} s | "
         f"L17 ola azul {l17_blue_at_ms / 1000:.3f}-{l17_blue_end_ms / 1000:.3f} s | "
-        f"L13/L18 azules en {blue_expansion_at_ms / 1000:.3f} s | "
+        f"{', '.join(blue_expansion_lamp_ids)} azules en {blue_expansion_at_ms / 1000:.3f} s | "
         f"grupo T{warm_group_temp:03d} en {warm_group_at_ms / 1000:.3f} s | "
         f"restauración en {warm_group_restore_at_ms / 1000:.3f} s | "
         f"unificación L16 en {unify_l16_at_ms / 1000:.3f} s | "
@@ -18982,7 +19505,7 @@ def run_scripted_cenando_pez_scene(scene_data, token, scene_name, start_at_ms=0)
         f"impacto rojo {red_impact_start_ms / 1000:.3f}-{red_impact_end_ms / 1000:.3f} s "
         f"(expansión {red_impact_expansion_at_ms / 1000:.3f} s) | "
         f"transición H342 hasta {post_impact_end_ms / 1000:.3f} s | "
-        f"latido L8 {l8_heartbeat_start_ms / 1000:.3f}-"
+        f"{'respiración' if l8_breathing else 'latido'} L8 {l8_heartbeat_start_ms / 1000:.3f}-"
         f"{l8_heartbeat_end_ms / 1000:.3f} s | "
         f"onda H294 {active_wave_start_ms / 1000:.3f}-"
         f"{active_wave_end_ms / 1000:.3f} s | "
@@ -18998,6 +19521,7 @@ def run_scripted_barca_muerte_vicente_scene(
     scene_name,
     start_at_ms=0,
 ):
+    scene_now, scene_after = get_scene_timeline()
     scripted = scene_data.get("scripted_scene", {})
     duration_ms = max(1000, int(scripted.get("duration_ms", 355000)))
     start_at_ms = max(0, int(start_at_ms or 0))
@@ -19010,7 +19534,7 @@ def run_scripted_barca_muerte_vicente_scene(
     off_lamp_ids = [
         str(lamp_id)
         for lamp_id in opening_state.get("off_lamps")
-        or ["L8", "L9", "L10", "L11", "L12", "L16", "L17", "L18", "L19", "L20"]
+        or ["L8", "L9", "L10", "L11", "L12", "L16", "L17", "L18"]
     ]
     opening_colour = opening_state.get("colour") or {}
     opening_hue = float(opening_colour.get("h", 295)) % 360
@@ -19118,6 +19642,9 @@ def run_scripted_barca_muerte_vicente_scene(
     machine_trail_brightness = safe_brightness(
         machine.get("trail_brightness", 175)
     )
+    machine_fixed_entry_ms = max(
+        0, min(machine_end_ms - machine_start_ms, int(machine.get("fixed_entry_ms", 0))),
+    )
     shore = scripted.get("shore_transition") or {}
     shore_start_ms = max(
         machine_end_ms,
@@ -19146,7 +19673,7 @@ def run_scripted_barca_muerte_vicente_scene(
     shore_sea_lamp_ids = [
         str(lamp_id)
         for lamp_id in shore.get("sea_lamps")
-        or ["L9", "L10", "L11", "L12", "L13", "L17", "L18", "L19", "L20"]
+        or ["L9", "L10", "L11", "L12", "L13", "L17", "L18"]
     ]
     shore_sand_lamp_ids = [
         str(lamp_id)
@@ -19164,8 +19691,6 @@ def run_scripted_barca_muerte_vicente_scene(
         "L13": {"h": 200, "s": 0.88, "brillo": 230},
         "L17": {"h": 212, "s": 0.95, "brillo": 230},
         "L18": {"h": 225, "s": 0.95, "brillo": 210},
-        "L19": {"h": 198, "s": 0.92, "brillo": 240},
-        "L20": {"h": 185, "s": 0.78, "brillo": 255},
     }
     shore_sand_targets = shore.get("sand_targets") or {
         "L14": {"h": 42, "s": 0.45, "brillo": 230},
@@ -19220,11 +19745,12 @@ def run_scripted_barca_muerte_vicente_scene(
         0.0,
         min(20.0, float(navigation.get("hue_swing", 10))),
     )
+    navigation_fixed_ids = set(navigation.get("fixed_lamps") or [])
     navigation_order = [
         str(lamp_id)
         for lamp_id in navigation.get("order")
         or [
-            "L16", "L17", "L18", "L19", "L20", "L9",
+            "L16", "L17", "L18", "L9",
             "L10", "L11", "L12", "L13", "L14", "L15",
         ]
     ]
@@ -19313,11 +19839,12 @@ def run_scripted_barca_muerte_vicente_scene(
         0.0,
         min(20.0, float(medium_navigation.get("hue_swing", 12))),
     )
+    medium_navigation_fixed_ids = set(medium_navigation.get("fixed_lamps") or [])
     medium_navigation_order = [
         str(lamp_id)
         for lamp_id in medium_navigation.get("order")
         or [
-            "L16", "L17", "L18", "L19", "L20", "L9", "L10",
+            "L16", "L17", "L18", "L9", "L10",
             "L11", "L12", "L13", "L14", "L15", "L8",
         ]
     ]
@@ -19371,11 +19898,8 @@ def run_scripted_barca_muerte_vicente_scene(
         80,
         min(400, int(final_crossfade.get("tick_ms", 160))),
     )
-    final_survivor_lamp_id = str(final_crossfade.get("survivor_lamp", "L18"))
-    final_survivor_target = final_crossfade.get("survivor_target") or {
-        "h": 42,
-        "s": 0.45,
-        "brillo": 230,
+    final_survivor_targets = final_crossfade.get("survivor_targets") or {
+        str(final_crossfade.get("survivor_lamp", "L18")): final_crossfade.get("survivor_target"),
     }
     duration_ms = max(duration_ms, final_crossfade_end_ms + 1000)
     start_at_ms = max(0, min(duration_ms - 1, start_at_ms))
@@ -19414,7 +19938,7 @@ def run_scripted_barca_muerte_vicente_scene(
     ]
     permanent_off_lamp_ids = [
         str(lamp_id)
-        for lamp_id in rectangle_build.get("off_lamps") or ["L8", "L19", "L20"]
+        for lamp_id in rectangle_build.get("off_lamps") or ["L8"]
     ]
 
     def parse_colour(raw, fallback):
@@ -19463,6 +19987,12 @@ def run_scripted_barca_muerte_vicente_scene(
             rectangle_final_targets.get(lamp_id),
             entry_colour,
         )
+    machine_fixed_colours = {
+        lamp_id: parse_colour(raw_colour, rectangle_final_by_lamp[lamp_id])
+        for lamp_id, raw_colour in (machine.get("fixed_colours") or {}).items()
+        if lamp_id in machine_lamp_ids and lamp_id in rectangle_final_by_lamp
+    }
+    machine_final_by_lamp = {**rectangle_final_by_lamp, **machine_fixed_colours}
     shore_target_by_lamp = {}
     for lamp_id in shore_sea_lamp_ids:
         shore_target_by_lamp[lamp_id] = parse_colour(
@@ -19507,14 +20037,14 @@ def run_scripted_barca_muerte_vicente_scene(
         for lamp_id in dict.fromkeys(medium_navigation_order)
         if lamp_id in performance_target_by_lamp
     ]
-    final_survivor_colour = parse_colour(
-        final_survivor_target,
-        (42, 0.45, 230),
-    )
+    final_survivor_colours = {
+        lamp_id: parse_colour(final_survivor_targets[lamp_id], (42, 0.45, 230))
+        for lamp_id in medium_navigation_order if lamp_id in final_survivor_targets
+    }
     final_off_lamp_ids = [
         lamp_id
         for lamp_id in medium_navigation_order
-        if lamp_id != final_survivor_lamp_id
+        if lamp_id not in final_survivor_colours
     ]
 
     controlled_lamp_ids = list(
@@ -19530,8 +20060,6 @@ def run_scripted_barca_muerte_vicente_scene(
             + navigation_order
             + drowning_lamp_ids
             + medium_navigation_order
-            + [final_survivor_lamp_id]
-            + final_off_lamp_ids
         )
     )
     lamp_ip_by_id = {
@@ -19541,7 +20069,7 @@ def run_scripted_barca_muerte_vicente_scene(
     }
     scene_ips = set(lamp_ip_by_id.values())
     if not scene_ips:
-        root.after(0, lambda: finalizar_escena(token, scene_name))
+        scene_after(0, lambda: finalizar_escena(token, scene_name))
         return True
 
     claim_lamps_for_manual_control(scene_ips)
@@ -19743,12 +20271,29 @@ def run_scripted_barca_muerte_vicente_scene(
             if beat_index % 8 == 0
             else machine_pattern_for(max(0, beat_index - 1))
         )
+        fixed_progress = (
+            ease_in_out_sine(local_ms / machine_fixed_entry_ms)
+            if local_ms < machine_fixed_entry_ms else 1.0
+        )
 
         for lamp_id in machine_lamp_ids:
             ip = lamp_ip_by_id.get(lamp_id)
             if ip is None:
                 continue
             hue, saturation, final_brightness = rectangle_final_by_lamp[lamp_id]
+            fixed_colour = machine_fixed_colours.get(lamp_id)
+            if fixed_colour is not None:
+                if fixed_progress >= 1.0:
+                    apply_colour(ip, *fixed_colour)
+                else:
+                    fixed_hue, fixed_saturation, fixed_brightness = fixed_colour
+                    apply_colour(
+                        ip,
+                        interpolate_hue(hue, fixed_hue, fixed_progress),
+                        interpolate_value(saturation, fixed_saturation, fixed_progress),
+                        interpolate_value(final_brightness, fixed_brightness, fixed_progress),
+                    )
+                continue
             brightness = base_brightness
             if lamp_id in previous_lamps:
                 brightness = max(
@@ -19774,7 +20319,7 @@ def run_scripted_barca_muerte_vicente_scene(
             ip = lamp_ip_by_id.get(lamp_id)
             if ip is None:
                 continue
-            hue, saturation, brightness = rectangle_final_by_lamp[lamp_id]
+            hue, saturation, brightness = machine_final_by_lamp[lamp_id]
             apply_colour(ip, hue, saturation, brightness)
         for lamp_id in permanent_off_lamp_ids:
             if (ip := lamp_ip_by_id.get(lamp_id)) is not None:
@@ -19811,7 +20356,7 @@ def run_scripted_barca_muerte_vicente_scene(
             if ip is None:
                 continue
             target_hue, target_saturation, target_brightness = target_colour
-            source_colour = rectangle_final_by_lamp.get(lamp_id)
+            source_colour = machine_final_by_lamp.get(lamp_id)
             if first_phase:
                 if source_colour is None:
                     apply_off_state(ip)
@@ -19952,7 +20497,7 @@ def run_scripted_barca_muerte_vicente_scene(
                 0.0,
                 min(1.0, base_saturation * (0.90 + (0.10 * wave))),
             )
-            apply_colour(ip, hue, saturation, brightness)
+            apply_colour(ip, hue, saturation, 255 if lamp_id in navigation_fixed_ids else brightness)
 
         for lamp_id in shore_off_lamp_ids:
             if (ip := lamp_ip_by_id.get(lamp_id)) is not None:
@@ -20061,6 +20606,7 @@ def run_scripted_barca_muerte_vicente_scene(
         brightness_min,
         brightness_max,
         hue_swing,
+        fixed_lamp_ids=(),
     ):
         base_hue, base_saturation, _ = performance_target_by_lamp[lamp_id]
         phase = (
@@ -20068,7 +20614,10 @@ def run_scripted_barca_muerte_vicente_scene(
         ) * 2.0 * math.pi
         wave = (math.sin(phase) + 1.0) / 2.0
         wave = wave * wave * (3.0 - 2.0 * wave)
-        brightness = interpolate_value(brightness_min, brightness_max, wave)
+        brightness = (
+            brightness_max if lamp_id in fixed_lamp_ids
+            else interpolate_value(brightness_min, brightness_max, wave)
+        )
         hue = max(
             180.0,
             min(232.0, base_hue + hue_swing * (0.35 - wave)),
@@ -20095,6 +20644,7 @@ def run_scripted_barca_muerte_vicente_scene(
                 medium_navigation_brightness_min,
                 medium_navigation_brightness_max,
                 medium_navigation_hue_swing,
+                medium_navigation_fixed_ids,
             )
             apply_colour(ip, hue, saturation, brightness)
         sync_espacio_laberintos_current_state(scene_ips)
@@ -20133,6 +20683,7 @@ def run_scripted_barca_muerte_vicente_scene(
                     medium_navigation_brightness_min,
                     medium_navigation_brightness_max,
                     medium_navigation_hue_swing,
+                    medium_navigation_fixed_ids,
                 )
             )
             target_hue, target_saturation, target_brightness = (
@@ -20165,10 +20716,6 @@ def run_scripted_barca_muerte_vicente_scene(
         )
         fade_progress = ease_in_out_sine(linear_progress)
         low_duration_ms = low_navigation_end_ms - low_navigation_start_ms
-        survivor_hue, survivor_saturation, survivor_brightness = (
-            final_survivor_colour
-        )
-
         for index, lamp_id in enumerate(medium_navigation_order):
             ip = lamp_ip_by_id.get(lamp_id)
             if ip is None:
@@ -20176,7 +20723,9 @@ def run_scripted_barca_muerte_vicente_scene(
             source_hue, source_saturation, source_brightness = (
                 low_navigation_colour_at(lamp_id, index, low_duration_ms)
             )
-            if lamp_id == final_survivor_lamp_id:
+            survivor_colour = final_survivor_colours.get(lamp_id)
+            if survivor_colour is not None:
+                survivor_hue, survivor_saturation, survivor_brightness = survivor_colour
                 if linear_progress < 0.40:
                     neutral_progress = ease_in_out_sine(linear_progress / 0.40)
                     hue = source_hue
@@ -20219,9 +20768,9 @@ def run_scripted_barca_muerte_vicente_scene(
         for lamp_id in final_off_lamp_ids:
             if (ip := lamp_ip_by_id.get(lamp_id)) is not None:
                 apply_off_state(ip)
-        if (ip := lamp_ip_by_id.get(final_survivor_lamp_id)) is not None:
-            hue, saturation, brightness = final_survivor_colour
-            apply_colour(ip, hue, saturation, brightness)
+        for lamp_id, colour in final_survivor_colours.items():
+            if (ip := lamp_ip_by_id.get(lamp_id)) is not None:
+                apply_colour(ip, *colour)
         sync_espacio_laberintos_current_state(scene_ips)
 
     def apply_all_sea_final_state():
@@ -20251,12 +20800,12 @@ def run_scripted_barca_muerte_vicente_scene(
     except Exception:
         pass
 
-    start_time = time.monotonic() - (start_at_ms / 1000.0)
+    start_time = scene_now() - (start_at_ms / 1000.0)
 
     def timeline_tick():
         if fade_token[0] != token:
             return
-        elapsed_ms = int((time.monotonic() - start_time) * 1000)
+        elapsed_ms = int((scene_now() - start_time) * 1000)
         if elapsed_ms < machine_start_ms:
             apply_state_at(elapsed_ms)
         elif elapsed_ms < machine_end_ms:
@@ -20335,7 +20884,7 @@ def run_scripted_barca_muerte_vicente_scene(
                 final_crossfade_tick_ms,
                 max(1, final_crossfade_end_ms - elapsed_ms),
             )
-        root.after(delay_ms, timeline_tick)
+        scene_after(delay_ms, timeline_tick)
 
     def finish():
         if fade_token[0] != token:
@@ -20343,7 +20892,7 @@ def run_scripted_barca_muerte_vicente_scene(
         finalizar_escena(token, scene_name)
 
     timeline_tick()
-    root.after(max(1, duration_ms - start_at_ms), finish)
+    scene_after(max(1, duration_ms - start_at_ms), finish)
     print(
         f"[ESCENA PROGRAMADA] {scene_name}: continuidad de 7C-M1 | "
         f"amanecer {dawn_start_ms / 1000:.3f}-{dawn_end_ms / 1000:.3f} s | "
@@ -20358,7 +20907,7 @@ def run_scripted_barca_muerte_vicente_scene(
         f"navegación media {medium_navigation_start_ms / 1000:.3f}-"
         f"{medium_navigation_end_ms / 1000:.3f} s | "
         f"navegación baja hasta {low_navigation_end_ms / 1000:.3f} s | "
-        f"L18 arena en {final_crossfade_end_ms / 1000:.3f} s | "
+        f"{'+'.join(final_survivor_colours)} arena en {final_crossfade_end_ms / 1000:.3f} s | "
         f"duración {duration_ms / 1000:.3f} s"
     )
     return True
@@ -20474,8 +21023,8 @@ def apply_scene_mode_to_effect_target(scene_data, target_ips, preserve_brightnes
             refresh_espacio()
 
 
-def aplicar_escena(nombre_escena, start_at_ms=0):
-    global escena_en_ejecucion
+def aplicar_escena(nombre_escena, start_at_ms=0, follow_ableton=False):
+    global escena_en_ejecucion, rehearsal_clock, rehearsal_follows_ableton
     start_at_ms = max(0, int(start_at_ms or 0))
 
     escenas = load_escenas()
@@ -20485,6 +21034,7 @@ def aplicar_escena(nombre_escena, start_at_ms=0):
         print(f"[ESCENA] No existe: {nombre_escena}")
         return
 
+    close_rehearsal_clock()
     # En vivo, una escena nueva puede tomar el mando aunque otra no haya terminado.
     # Los fades/callbacks anteriores se anulan cuando asignamos el token nuevo.
     if escena_en_ejecucion:
@@ -20507,18 +21057,31 @@ def aplicar_escena(nombre_escena, start_at_ms=0):
     except: pass
 
     escena = datos[nombre_escena]
+    if SIMULATION_MODE and escena.get("lamparas"):
+        escena = escena.copy()
+        for lamp_id, state in escena["lamparas"].items():
+            ip = get_scripted_lamp_ip(lamp_id)
+            if ip:
+                escena.setdefault(ip, state)
     set_active_scene_runtime(nombre_escena, escena)
 
     fade_in_val = normalize_fade_seconds(escena.get("fade_in", 0.0) or 0.0)
     fade_out_val = normalize_fade_seconds(escena.get("fade_out", 0.0) or 0.0)
 
     online_ips = [
-        ip for ip in LAMP_IPS
+        ip for ip in SCENE_LAMP_IPS
         if lamp_status.get(ip, True) and ip in escena
     ]
 
     nuevo_token = str(uuid.uuid4())
     fade_token[0] = nuevo_token
+
+    if SIMULATION_MODE and escena.get("scripted_scene"):
+        rehearsal_clock = RehearsalClock(root)
+        rehearsal_follows_ableton = (
+            follow_ableton and ableton_transport.enabled and ableton_transport.playing is not None
+        )
+        refresh_rehearsal_pause_button()
 
     try:
         set_estado_escena(f"Ejecutando escena: {nombre_escena}…", "#ff4d4d")
@@ -20539,6 +21102,10 @@ def aplicar_escena(nombre_escena, start_at_ms=0):
         pass
     if apply_scripted_scene_if_needed(escena, nuevo_token, nombre_escena, start_at_ms=start_at_ms):
         return
+
+    if rehearsal_clock is not None:
+        close_rehearsal_clock()
+        start_scene_timer(nombre_escena, get_scene_timing_for_display(escena), start_at_ms / 1000.0)
 
     try:
         start_scene_progress(nuevo_token, max(fade_in_val, fade_out_val))
@@ -20822,7 +21389,7 @@ def guardar():
         nombre,
         fade_in_val,
         fade_out_val,
-        LAMP_IPS,
+        SCENE_LAMP_IPS,
         panels,
         save_selected_devices,
         effects_state,
@@ -20851,7 +21418,7 @@ def on_actualizar_escena():
         escena,
         fade_in_val,
         fade_out_val,
-        LAMP_IPS,
+        SCENE_LAMP_IPS,
         panels,
         save_selected_devices,
         effects_state,
@@ -20881,9 +21448,11 @@ def mostrar_fades_de_escena(event=None):
 def cargar():
     global ultima_idx_escena
     sel = listbox_escenas.curselection()
+    escena = listbox_escenas.get(sel[0]) if sel else None
+    if resume_paused_rehearsal(escena):
+        return
     if sel:
         ultima_idx_escena = sel[0]
-        escena = listbox_escenas.get(sel[0])
         aplicar_escena(escena)
 
 
@@ -20975,10 +21544,17 @@ def go_escena_midi():
     escena = listbox_escenas.get(idx)
     ultima_idx_escena = idx
     midi_led(get_midi_note("scene_go"), get_midi_led_color("scene_go"))
-    aplicar_escena(escena)
+    if not resume_paused_rehearsal(escena):
+        aplicar_escena(escena)
 
 
-def play_scene_from_midi(scene_name):
+def play_scene_from_midi(scene_name, source_role=None):
+    from_ableton = source_role == "ableton"
+    if (
+        from_ableton and rehearsal_follows_ableton and ableton_transport.suppress_repeated_cue
+        and scene_name == active_scene_runtime.get("name")
+    ):
+        return
     escenas = load_escenas()
     if scene_name not in escenas.get("datos", {}):
         try:
@@ -21002,12 +21578,13 @@ def play_scene_from_midi(scene_name):
         set_estado_escena(f"Ableton disparo: {scene_name}", "#b9e3f7")
     except Exception:
         pass
-    aplicar_escena(scene_name)
+    aplicar_escena(scene_name, follow_ableton=from_ableton)
 
 
 def stop_running_scene(source="manual"):
     global escena_en_ejecucion
 
+    close_rehearsal_clock()
     fade_token[0] = str(uuid.uuid4())
     escena_en_ejecucion = False
     set_active_scene_runtime()
@@ -21035,25 +21612,7 @@ def stop_show_midi():
         
 
 def on_listbox_enter(event):
-    global escena_en_ejecucion, ultima_idx_escena
-
-    # Enter tambien puede disparar otra escena en vivo.
-    sel = listbox_escenas.curselection()
-    if not sel:
-        return "break"
-
-    idx = sel[0]
-    escena = listbox_escenas.get(idx)
-
-    # Guardamos qué índice se ejecutó
-    ultima_idx_escena = idx
-
-    # Ejecutamos la escena solo con Enter.
-    aplicar_escena(escena)
-
-    # IMPORTANTE: devolvemos "break" para que Tkinter
-    # no cambie la selección todavía. El salto lo haremos
-    # recién al terminar la escena, en finalizar_escena.
+    cargar()
     return "break"
 
 
@@ -21173,7 +21732,7 @@ def actualizar_escena():
         escena,
         fade_in_val,
         fade_out_val,
-        LAMP_IPS,
+        SCENE_LAMP_IPS,
         panels,
         save_selected_devices,
         effects_state,
@@ -21230,6 +21789,7 @@ def show_selected_scene_duration(scene_data=None):
 
 
 def start_scene_timer(scene_name, timing, start_offset_seconds=0.0):
+    scene_now, scene_after = get_scene_timeline()
     token = str(uuid.uuid4())
     scene_timer_token["value"] = token
     scene_timer_token["scene_name"] = scene_name
@@ -21241,7 +21801,7 @@ def start_scene_timer(scene_name, timing, start_offset_seconds=0.0):
     start_offset_seconds = max(0.0, float(start_offset_seconds or 0.0))
     if total_seconds is not None:
         start_offset_seconds = min(total_seconds, start_offset_seconds)
-    scene_timer_token["start"] = time.monotonic() - start_offset_seconds
+    scene_timer_token["start"] = scene_now() - start_offset_seconds
 
     def tick():
         if scene_timer_token.get("value") != token:
@@ -21249,7 +21809,7 @@ def start_scene_timer(scene_name, timing, start_offset_seconds=0.0):
         start = scene_timer_token.get("start")
         if start is None:
             return
-        elapsed = max(0.0, time.monotonic() - start)
+        elapsed = max(0.0, scene_now() - start)
         kind = scene_timer_token.get("kind")
         total = scene_timer_token.get("total")
         if kind == TIMING_TIMED and total is not None:
@@ -21264,7 +21824,7 @@ def start_scene_timer(scene_name, timing, start_offset_seconds=0.0):
             set_scene_timer_text(f"{format_scene_elapsed(elapsed)} / continuo", running=True)
         else:
             set_scene_timer_text(format_scene_elapsed(elapsed), running=True)
-        root.after(250, tick)
+        scene_after(250, tick)
 
     tick()
 
@@ -21295,6 +21855,7 @@ def reset_scene_timer():
 
 
 def start_scene_progress(token, total_seconds, start_offset_seconds=0.0):
+    scene_now, scene_after = get_scene_timeline()
     scene_progress_var.set(0)
     total_seconds = max(0.0, float(total_seconds or 0.0))
     start_offset_seconds = max(0.0, min(total_seconds, float(start_offset_seconds or 0.0)))
@@ -21302,16 +21863,16 @@ def start_scene_progress(token, total_seconds, start_offset_seconds=0.0):
         scene_progress_var.set(100)
         return
 
-    start_time = time.monotonic() - start_offset_seconds
+    start_time = scene_now() - start_offset_seconds
 
     def tick():
         if fade_token[0] != token or not escena_en_ejecucion:
             return
-        elapsed = time.monotonic() - start_time
+        elapsed = scene_now() - start_time
         percent = min(100, (elapsed / total_seconds) * 100)
         scene_progress_var.set(percent)
         if percent < 100:
-            root.after(100, tick)
+            scene_after(100, tick)
 
     tick()
 
@@ -21566,6 +22127,15 @@ btn_rehearsal = tk.Button(
 btn_rehearsal.pack(side="left", fill="x", expand=True)
 Tooltip(btn_rehearsal, "Ejecutar la escena seleccionada desde el tiempo indicado, por ejemplo 05:40")
 
+if SIMULATION_MODE:
+    btn_rehearsal_pause = tk.Button(
+        frame_rehearsal, text="Pausa", width=6, state="disabled",
+        command=toggle_rehearsal_pause, bg="#303a40", fg="#fff",
+        font=("Segoe UI", 9, "bold"),
+    )
+    btn_rehearsal_pause.pack(side="right", padx=(6, 0))
+    Tooltip(btn_rehearsal_pause, "Pausar o continuar la escena programada")
+
 
 ########## LISTBOX ESCENAS ###################
 
@@ -21752,7 +22322,7 @@ def handle_midi_event(event):
         if source_role == "ableton":
             scene_name = get_midi_scene_for_note(note, "ableton")
             if scene_name:
-                root.after(0, lambda name=scene_name: play_scene_from_midi(name))
+                root.after(0, lambda name=scene_name: play_scene_from_midi(name, source_role="ableton"))
             return
 
         # La APC tambien puede disparar escenas. Los pads de la matriz espacial
@@ -21839,6 +22409,9 @@ def handle_midi_event(event):
     # CC (control change → fader)
     # ----------------------------
     if (status & 0xF0) == 0xB0:   # CC
+        if source_role == "apc" and status == 0xB0 and note in REINFORCEMENT_FADERS:
+            root.after(0, queue_support_fader_level, REINFORCEMENT_FADERS[note], vel)
+            return
         if source_role == "ableton":
             return
         cc = note
@@ -21866,6 +22439,44 @@ def set_maestro_brillo_from_midi(v):
     brillo = int((v / 127) * 255)
     maestro_brillo.set(brillo)
     maestro_on_brillo(brillo)
+
+
+def queue_support_fader_level(lamp_id, value):
+    already_queued = lamp_id in support_fader_pending
+    support_fader_pending[lamp_id] = value
+    if not already_queued:
+        root.after(35, flush_support_fader_level, lamp_id)
+
+
+def flush_support_fader_level(lamp_id):
+    value = support_fader_pending.pop(lamp_id, None)
+    if value is not None:
+        set_support_lamp_brightness(lamp_id, value)
+
+
+def set_support_lamp_brightness(lamp_id, value):
+    ip = get_lamp_ip_by_id(lamp_id)
+    panel = panels.get(ip)
+    if panel is None or not lamp_status.get(ip, False) or is_scene_lamp_temporarily_off(ip):
+        return
+
+    level = max(0, min(127, int(value)))
+    brightness = max(8, round(level * 255 / 127)) if level else 0
+    mode = panel.last_mode
+    hue, sat, temp = panel.last_hue, panel.last_sat, panel.last_temp
+    selected_devices[ip].set(brightness > 0)
+    panel.last_brillo = brightness
+    panel.brillo_var.set(brightness)
+    if brightness == 0:
+        send_off(ip)
+    elif mode == "white":
+        send_lamp_white_scene(ip, brightness, temp)
+    else:
+        send_lamp_color_safe(ip, hue, sat, brightness)
+
+    # Keep the manual look out of the scene's recorded cue for reconnects.
+    lamp_state[ip] = {"mode": mode, "hue": hue, "sat": sat, "temp": temp, "brightness": brightness}
+    update_panel_visual(panel)
 
 
 MIDI_TRIGGER_DEFS = {
@@ -23407,11 +24018,41 @@ else:
 
 # Detección inicial con reintentos y supervisión periódica de la red.
 start_lamp_status_monitor()
+if SIMULATION_MODE:
+    show_simulation_view()
+    poll_ableton_rehearsal_link()
 
 
-def on_app_close():
+def restart_for_simulation(simulate):
+    if simulate:
+        message = (
+            "El tablero se reabrira sin salida a lamparas ni busqueda WiZ. "
+            "Las luces fisicas conservaran su ultimo estado."
+        )
+    else:
+        message = (
+            "El tablero volvera a controlar las lamparas WiZ. "
+            "El arranque normal puede apagarlas."
+        )
+    if messagebox.askokcancel("Cambiar modo del tablero", message):
+        on_app_close(restart_in_simulation=simulate)
+
+
+def on_app_close(restart_in_simulation=None):
     if not confirmar_cambios_proyecto_pendientes("salir"):
         return
+    if restart_in_simulation is not None:
+        command = [sys.executable, "-m", "tablero.main"]
+        if restart_in_simulation:
+            command.append(SIMULATION_FLAG)
+        try:
+            subprocess.Popen(command)
+        except OSError as exc:
+            messagebox.showerror("No se pudo reabrir el tablero", str(exc))
+            return
+    close_rehearsal_clock()
+    if ableton_transport is not None:
+        ableton_transport.set_enabled(False)
     lamp_refresh_state["active"] = False
     if proyecto_activo.get("dirty"):
         guardar_ultimo_proyecto_activo(None)

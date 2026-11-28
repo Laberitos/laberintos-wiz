@@ -1,10 +1,20 @@
+from contextlib import redirect_stdout
+from io import StringIO
 import json
+import math
 import unittest
 from pathlib import Path
+
+from test_scene_midi_override import FakeVar, load_functions
 
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENE_NAME = "0C-M3-Lucha_pieles"
+SUPPORT_COLOURS = {
+    "L12": (6, 0.29), "L18": (6, 0.29),
+    "L13": (97, 0.13), "L17": (97, 0.13),
+}
+RECTANGLE = {f"L{number}" for number in range(9, 19)}
 
 
 def load_scripted_scene(file_name, from_bank=False):
@@ -30,6 +40,85 @@ class LuchaPielesTimelineTests(unittest.TestCase):
             self.assertEqual(wave["end_ms"], 359000)
             self.assertEqual(strobe["start_ms"], 359000)
             self.assertEqual(wave["end_ms"], strobe["start_ms"])
+
+    def test_bank_and_active_timeline_match(self):
+        self.assertEqual(*self.scenes)
+
+    def test_only_six_lamps_participate_in_strobes_and_wave(self):
+        effect_lamps = RECTANGLE - SUPPORT_COLOURS.keys()
+        for scene in self.scenes:
+            self.assertEqual(
+                {ip for group in scene["peak_strobe"]["groups"] for ip in group["lamps"]},
+                effect_lamps,
+            )
+            for name in ("perimeter_wave", "simultaneous_strobe"):
+                self.assertEqual(set(scene[name]["lamps"]), effect_lamps)
+            self.assertEqual(set(scene["candle_atmosphere"]["lamps"]), RECTANGLE)
+            self.assertEqual(set(scene["final_fire"]["lamps"]), RECTANGLE)
+
+    def test_fixed_support_and_rising_candle_at_runtime(self):
+        scene = self.scenes[1]
+        namespace = load_functions(
+            "run_scripted_sunset_sequence_scene", "safe_brightness",
+            "get_scripted_lamp_ip", "interpolate_value", "interpolate_hue",
+        )
+        lamps = RECTANGLE | {"L8"}
+        state = {}
+
+        def nothing(*args):
+            pass
+
+        namespace.update(
+            math=math, fade_token=["test"], panels={},
+            SCENE_LAMP_IPS=lamps, get_lamp_id=lambda ip: ip,
+            active_scene_runtime={},
+            selected_devices={ip: FakeVar() for ip in lamps},
+            get_scene_timeline=lambda: (lambda: 0, nothing),
+            claim_lamps_for_manual_control=nothing,
+            send_off=nothing, send_lamp_color_safe=nothing,
+            sync_espacio_laberintos_current_state=nothing,
+            get_espacio_midi_flower_overlay_state=nothing,
+            update_lamp_state=lambda ip, mode, h, s, temp, brightness: state.update({ip: (h, s, brightness)}),
+        )
+
+        def snapshot(ms):
+            state.clear()
+            with redirect_stdout(StringIO()):
+                namespace["run_scripted_sunset_sequence_scene"](
+                    {"scripted_scene": scene}, "test", SCENE_NAME,
+                    start_at_ms=ms, manage_progress=False,
+                )
+            return state.copy()
+
+        for ms in (30000, 31100, 31290, 62000, 91999, 92000):
+            with self.subTest(ms=ms):
+                look = snapshot(ms)
+                for lamp, colour in SUPPORT_COLOURS.items():
+                    self.assertEqual(look[lamp], (*colour, 255))
+        self.assertEqual(snapshot(31100)["L9"][2], 255)
+        self.assertEqual(snapshot(31290)["L9"][2], 32)
+
+        for ms, lower, upper in ((110000, 110, 160), (205000, 140, 210), (300000, 185, 255)):
+            with self.subTest(ms=ms):
+                look = snapshot(ms)
+                levels = [look[lamp][2] for lamp in RECTANGLE]
+                self.assertTrue(all(lower <= value <= upper for value in levels), levels)
+        near_end = snapshot(309999)
+        self.assertTrue(all(near_end[lamp][2] >= 253 for lamp in RECTANGLE))
+
+        for ms in (310000, 336000, 359130, 402320, 407499):
+            with self.subTest(ms=ms):
+                look = snapshot(ms)
+                for lamp in SUPPORT_COLOURS:
+                    self.assertEqual(look[lamp], (28, 0.92, 255))
+        wave = snapshot(336000)
+        wave_levels = {wave[lamp][2] for lamp in RECTANGLE - SUPPORT_COLOURS.keys()}
+        self.assertGreater(len(wave_levels), 1)
+        self.assertEqual(snapshot(359130)["L9"][2], 48)
+        final = snapshot(408700)
+        self.assertTrue(all(final[lamp][:2] == (2, 0.79) for lamp in RECTANGLE))
+        self.assertTrue(all(8 <= final[lamp][2] <= 24 for lamp in RECTANGLE))
+        self.assertEqual(final["L8"][2], 0)
 
     def test_wave_remains_spatial_before_strobe(self):
         for scene in self.scenes:

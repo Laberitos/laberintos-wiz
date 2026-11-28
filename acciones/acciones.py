@@ -1,6 +1,7 @@
 import math
 import colorsys
 from pywizlight import PilotBuilder
+from tablero.virtual_lamps import SIMULATION_MODE, virtual_stage
 
 
 SEQUENCE_ON_FALLBACK_BRIGHTNESS = 180
@@ -766,7 +767,8 @@ def parpadeo(
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
 
-        luces = [wizlight(ip) for ip in activos]
+        create_lamp = virtual_stage.lamp if SIMULATION_MODE else wizlight
+        luces = [create_lamp(ip) for ip in activos]
 
         async def run_strobe():
             on_sec = tiempo_on_ms / 1000.0
@@ -874,6 +876,9 @@ import threading
 
 def _wiz_send_udp(ip: str, payload: dict):
     """Envia un comando Wiz por UDP sin pasar por pywizlight."""
+    if SIMULATION_MODE:
+        virtual_stage.send(ip, payload)
+        return
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.settimeout(0.05)             # no nos quedamos colgados

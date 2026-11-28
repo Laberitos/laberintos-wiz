@@ -6,6 +6,7 @@ import json
 import shutil
 from datetime import datetime
 from tkinter import messagebox
+from tablero.config import VIRTUAL_FIXTURES_ONLY
 
 ESCENAS_FILE = "escenas.json"
 PROYECTOS_FILE = "proyectos.json"
@@ -149,6 +150,9 @@ def guardar_escena(
       - estado de efectos (effects_state)
       - estado por lámpara (modo, color, brillo, temp, on/off)
     """
+    if VIRTUAL_FIXTURES_ONLY:
+        messagebox.showwarning("Ensayo con l\u00e1mparas de ejemplo", "Configura tus l\u00e1mparas para guardar o actualizar una escena de luces.")
+        return False
     escenas = load_escenas()
     if nombre_escena in escenas["orden"]:
         return False
@@ -225,6 +229,9 @@ def actualizar_escena_completa(
       - efectos
       - estados por lámpara
     """
+    if VIRTUAL_FIXTURES_ONLY:
+        messagebox.showwarning("Ensayo con l\u00e1mparas de ejemplo", "Configura tus l\u00e1mparas para guardar o actualizar una escena de luces.")
+        return False
     escenas = load_escenas()
     if nombre_escena not in escenas["datos"]:
         messagebox.showerror("Escena no encontrada",
