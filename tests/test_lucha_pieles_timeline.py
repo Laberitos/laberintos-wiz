@@ -44,15 +44,15 @@ class LuchaPielesTimelineTests(unittest.TestCase):
     def test_bank_and_active_timeline_match(self):
         self.assertEqual(*self.scenes)
 
-    def test_only_six_lamps_participate_in_strobes_and_wave(self):
+    def test_l15_leaves_the_effect_group_only_for_the_final_strobe(self):
         effect_lamps = RECTANGLE - SUPPORT_COLOURS.keys()
         for scene in self.scenes:
             self.assertEqual(
                 {ip for group in scene["peak_strobe"]["groups"] for ip in group["lamps"]},
                 effect_lamps,
             )
-            for name in ("perimeter_wave", "simultaneous_strobe"):
-                self.assertEqual(set(scene[name]["lamps"]), effect_lamps)
+            self.assertEqual(set(scene["perimeter_wave"]["lamps"]), effect_lamps)
+            self.assertEqual(set(scene["simultaneous_strobe"]["lamps"]), effect_lamps - {"L15"})
             self.assertEqual(set(scene["candle_atmosphere"]["lamps"]), RECTANGLE)
             self.assertEqual(set(scene["final_fire"]["lamps"]), RECTANGLE)
 
@@ -64,6 +64,7 @@ class LuchaPielesTimelineTests(unittest.TestCase):
         )
         lamps = RECTANGLE | {"L8"}
         state = {}
+        white_commands = {}
 
         def nothing(*args):
             pass
@@ -76,6 +77,7 @@ class LuchaPielesTimelineTests(unittest.TestCase):
             get_scene_timeline=lambda: (lambda: 0, nothing),
             claim_lamps_for_manual_control=nothing,
             send_off=nothing, send_lamp_color_safe=nothing,
+            send_lamp_white_scene=lambda ip, brightness, temp: white_commands.update({ip: (temp, brightness)}),
             sync_espacio_laberintos_current_state=nothing,
             get_espacio_midi_flower_overlay_state=nothing,
             update_lamp_state=lambda ip, mode, h, s, temp, brightness: state.update({ip: (h, s, brightness)}),
@@ -83,6 +85,7 @@ class LuchaPielesTimelineTests(unittest.TestCase):
 
         def snapshot(ms):
             state.clear()
+            white_commands.clear()
             with redirect_stdout(StringIO()):
                 namespace["run_scripted_sunset_sequence_scene"](
                     {"scripted_scene": scene}, "test", SCENE_NAME,
@@ -106,7 +109,7 @@ class LuchaPielesTimelineTests(unittest.TestCase):
         near_end = snapshot(309999)
         self.assertTrue(all(near_end[lamp][2] >= 253 for lamp in RECTANGLE))
 
-        for ms in (310000, 336000, 359130, 402320, 407499):
+        for ms in (310000, 336000, 358999):
             with self.subTest(ms=ms):
                 look = snapshot(ms)
                 for lamp in SUPPORT_COLOURS:
@@ -115,6 +118,18 @@ class LuchaPielesTimelineTests(unittest.TestCase):
         wave_levels = {wave[lamp][2] for lamp in RECTANGLE - SUPPORT_COLOURS.keys()}
         self.assertGreater(len(wave_levels), 1)
         self.assertEqual(snapshot(359130)["L9"][2], 48)
+        for ms in (359000, 379999, 380000, 402320, 407499):
+            with self.subTest(ms=ms):
+                look = snapshot(ms)
+                for lamp in ("L12", "L17", "L18"):
+                    self.assertEqual(look[lamp], (28, 0.92, 255))
+                self.assertEqual(look["L13"][2], 230)
+                self.assertEqual(look["L15"][2], 230)
+                self.assertEqual(white_commands, {"L13": (95, 230), "L15": (95, 230)})
+        impact = snapshot(407500)
+        self.assertEqual(impact["L13"], (2, 0.79, 3))
+        self.assertEqual(impact["L15"], (2, 0.79, 3))
+        self.assertEqual(white_commands, {})
         final = snapshot(408700)
         self.assertTrue(all(final[lamp][:2] == (2, 0.79) for lamp in RECTANGLE))
         self.assertTrue(all(8 <= final[lamp][2] <= 24 for lamp in RECTANGLE))

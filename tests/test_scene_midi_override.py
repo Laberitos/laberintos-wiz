@@ -58,6 +58,7 @@ class SceneMidiOverrideTests(unittest.TestCase):
                 "scene_midi_muted_ips": set(),
                 "panels": {self.ip: object()},
                 "selected_devices": {self.ip: FakeVar(True)},
+                "lamp_state": {},
                 "effect_retired_ips": {"atardecer": set()},
                 "espacio_midi_effect_ips": set(),
                 "espacio_midi_flower_states": {},

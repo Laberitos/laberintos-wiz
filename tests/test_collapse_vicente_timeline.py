@@ -175,22 +175,53 @@ class CollapseVicenteTimelineTests(unittest.TestCase):
         for lamp in ("L15", "L17"):
             self.assertGreater(len({frame[-1] for frame in actual[lamp] if 360000 <= frame[0] < 416000}), 5)
 
-    def test_dim_warm_fill_only_exists_before_the_first_late_thunder(self):
+    def test_brighter_warm_hold_is_limited_to_the_interval_before_the_first_late_thunder(self):
         baseline = deepcopy(self.active_script)
-        del baseline["dance"]["fixed_lamps"]
-        del baseline["late_warm_hold"]["fill_brightness_before_thunder"]
+        baseline["late_warm_hold"]["fill_brightness_before_thunder"] = 38
+        del baseline["late_warm_hold"]["temp_before_thunder"]
         prior = self.render(baseline)
         actual = self.render(self.active_script)
         primaries = {"L12", "L13", "L17", "L18"}
         first_thunder = 591580
         for lamp in actual:
-            unchanged = lambda frame: frame[0] < 360000 or frame[0] >= first_thunder
+            unchanged = lambda frame: frame[0] < 486700 or frame[0] >= first_thunder
             self.assertEqual(list(filter(unchanged, prior[lamp])), list(filter(unchanged, actual[lamp])))
             if lamp == "L8":
                 self.assertFalse([frame for frame in actual[lamp] if frame[0] >= 360000 and frame[-1] > 0])
                 continue
             hold = {frame[1:] for frame in actual[lamp] if 486700 <= frame[0] < first_thunder}
-            self.assertEqual(hold, {("white", 34, 0.0, 0, 255 if lamp in primaries else 38)})
+            self.assertEqual(hold, {("white", 34, 0.0, 72, 255 if lamp in primaries else 140)})
+
+    def test_brighter_warm_palette_and_wave_are_limited_to_the_mixed_dance(self):
+        baseline = deepcopy(self.active_script)
+        palette = baseline["dance"]["mixed_palette"]
+        palette["warm"]["temp"] = 22
+        del palette["brillo_base"]
+        before = self.render(baseline)
+        after = self.render(self.active_script)
+        fixed = set(baseline["dance"]["fixed_lamps"])
+        warm = set(palette["warm_lamps"])
+        start, end = 416000, 486700
+
+        for lamp in after:
+            with self.subTest(lamp=lamp):
+                self.assertEqual([frame[0] for frame in after[lamp]], [frame[0] for frame in before[lamp]])
+                wave = []
+                for new, old in zip(after[lamp], before[lamp]):
+                    if lamp == "L8" or not start <= new[0] < end:
+                        self.assertEqual(new, old)
+                        continue
+                    self.assertEqual(new[:4], old[:4])
+                    self.assertEqual(new[4], 72 if lamp in warm else old[4])
+                    self.assertGreaterEqual(new[-1], old[-1])
+                    if new[0] >= start + 3500:
+                        wave.append(new[-1])
+                if lamp in fixed:
+                    self.assertEqual(set(wave), {255})
+                elif lamp != "L8":
+                    self.assertEqual(min(wave), 150)
+                    self.assertGreaterEqual(max(wave), 250)
+                    self.assertGreater(len(set(wave)), 5)
 
 
 if __name__ == "__main__":

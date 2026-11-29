@@ -14,13 +14,16 @@ from test_scene_midi_override import FakeVar, load_functions
 ROOT = Path(__file__).resolve().parents[1]
 NAME = "5C-M1-Separación_Vicente_Maria"
 LAMPS = tuple(f"L{number}" for number in range(8, 19))
+WHITE_SUPPORT = {"L10", "L12", "L13"}
 
 
 class SeparacionTimelineTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         project = json.loads((ROOT / "escenas.json").read_text(encoding="utf-8"))
+        bank = json.loads((ROOT / "banco_escenas.json").read_text(encoding="utf-8"))
         cls.scene = project["datos"][NAME]
+        cls.bank_script = bank["datos"][NAME]["scene_data"]["scripted_scene"]
         cls.runtime = load_functions(
             "run_scripted_separation_scene", "ease_in_out_sine", "safe_brightness",
             "get_scripted_lamp_ip", "interpolate_hue", "interpolate_value",
@@ -89,15 +92,16 @@ class SeparacionTimelineTests(unittest.TestCase):
         self.assertEqual(self.frames["L18"][1:3], (274, 0.99))
         self.assertEqual(self.frames["L14"][1:3], (212, 0.96))
         self.advance(62000)
-        for ip in ("L12", "L13"):
+        for ip in WHITE_SUPPORT:
             self.assertEqual(self.frames[ip], ("white", 34, 0.0, 128, 255))
 
-    def test_two_white_lamps_and_mirrored_zone(self):
+    def test_three_white_lamps_and_mirrored_zone(self):
+        self.assertEqual(self.scene["scripted_scene"], self.bank_script)
         for ms in (62000, 92000, 156750):
             with self.subTest(ms=ms):
                 self.advance(ms)
-                for ip in ("L12", "L13"):
-                    self.assertEqual(self.frames[ip], ("white", 34, 0.0, 128, 255))
+                white = {ip: self.frames[ip] for ip in LAMPS[1:] if self.frames[ip][0] == "white"}
+                self.assertEqual(white, dict.fromkeys(WHITE_SUPPORT, ("white", 34, 0.0, 128, 255)))
                 self.assertEqual(self.frames["L9"], self.frames["L18"])
 
     def test_white_transition_fades_others_without_turning_them_white(self):
@@ -107,6 +111,7 @@ class SeparacionTimelineTests(unittest.TestCase):
         self.assertEqual(self.frames["L9"], self.frames["L18"])
         self.assertEqual(self.frames["L17"][:3], ("colour", 274, 0.99))
         self.assertEqual(self.frames["L12"][0], "white")
+        self.assertEqual(self.frames["L10"], self.frames["L12"])
         self.assertTrue(0 < self.frames["L9"][-1] < 255)
         self.assertTrue(0 < self.frames["L12"][-1] < 255)
         self.assertTrue(128 < self.frames["L16"][-1] < 255)
