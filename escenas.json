@@ -1084,6 +1084,19 @@
             }
           },
           {
+            "at_ms": 359000,
+            "fade_ms": 0,
+            "mode": "white",
+            "lamps": [
+              "L13",
+              "L15"
+            ],
+            "color": {
+              "temp": 95,
+              "brillo": 230
+            }
+          },
+          {
             "at_ms": 380000,
             "fade_ms": 0,
             "lamps": [
@@ -1091,9 +1104,7 @@
               "L10",
               "L11",
               "L12",
-              "L13",
               "L14",
-              "L15",
               "L16",
               "L17",
               "L18"
@@ -1346,7 +1357,6 @@
             "L10",
             "L11",
             "L14",
-            "L15",
             "L16"
           ],
           "h": 28,
@@ -1400,7 +1410,7 @@
         }
       },
       "from_bank": "0C-M3-Lucha_pieles",
-      "bank_description": "Tercer momento de la introducción, sincronizado con intro_lucha_pieles.wav (09:04). El inicio conserva el fade de 14 segundos y las cinco alertas. De 00:30 a 01:32, L12 y L18 mantienen el tono de piel H006, y L13 y L17 el H097, todas a I255; las otras seis siguen los picos musicales y alternan colores desde 01:01.750. De 01:32 a 05:10, las diez lámparas forman una vela que crece en brillo hasta un ámbar común. Desde 05:10, esas cuatro quedan fijas en ámbar a I255 mientras las seis restantes hacen la onda y, desde 05:59, el estrobo. El impacto de 06:47.500 y el fuego bajo final se conservan. L8 permanece apagada.",
+      "bank_description": "Tercer momento de la introducción, sincronizado con intro_lucha_pieles.wav (09:04). El inicio conserva el fade de 14 segundos y las cinco alertas. De 00:30 a 01:32, L12 y L18 mantienen el tono de piel H006, y L13 y L17 el H097, todas a I255; las otras seis siguen los picos musicales y alternan colores desde 01:01.750. De 01:32 a 05:10, las diez lámparas forman una vela que crece en brillo hasta un ámbar común. Desde 05:10, esas cuatro quedan fijas en ámbar a I255 mientras las seis restantes hacen la onda. Desde 05:59 hasta 06:47.500, L13 y L15 quedan fijas en blanco cálido B-T095-I230 y las cinco lámparas del efecto mantienen el estrobo. El impacto de 06:47.500 y el fuego bajo final se conservan. L8 permanece apagada.",
       "updated_at": "2026-11-14T11:20:00"
     },
     "0-Blackout": {
@@ -1739,40 +1749,40 @@
           "state": "on",
           "modo": "colour",
           "brillo": 255,
-          "h": 2.0,
-          "s": 1.0,
+          "h": 28.0,
+          "s": 0.76,
           "ip": "192.168.0.109"
         },
         "L10": {
           "state": "on",
           "modo": "colour",
           "brillo": 255,
-          "h": 9.0,
-          "s": 1.0,
+          "h": 32.0,
+          "s": 0.72,
           "ip": "192.168.0.110"
         },
         "L11": {
           "state": "on",
           "modo": "colour",
           "brillo": 255,
-          "h": 18.0,
-          "s": 1.0,
+          "h": 37.0,
+          "s": 0.68,
           "ip": "192.168.0.111"
         },
         "L12": {
           "state": "on",
           "modo": "colour",
           "brillo": 255,
-          "h": 28.0,
-          "s": 1.0,
+          "h": 43.0,
+          "s": 0.64,
           "ip": "192.168.0.112"
         },
         "L13": {
           "state": "on",
           "modo": "colour",
           "brillo": 255,
-          "h": 38.0,
-          "s": 0.98,
+          "h": 49.0,
+          "s": 0.58,
           "ip": "192.168.0.113"
         },
         "L14": {
@@ -1787,32 +1797,32 @@
           "state": "on",
           "modo": "colour",
           "brillo": 255,
-          "h": 38.0,
-          "s": 0.98,
+          "h": 49.0,
+          "s": 0.58,
           "ip": "192.168.0.115"
         },
         "L16": {
           "state": "on",
           "modo": "colour",
           "brillo": 255,
-          "h": 28.0,
-          "s": 1.0,
+          "h": 43.0,
+          "s": 0.64,
           "ip": "192.168.0.116"
         },
         "L17": {
           "state": "on",
           "modo": "colour",
           "brillo": 255,
-          "h": 18.0,
-          "s": 1.0,
+          "h": 37.0,
+          "s": 0.68,
           "ip": "192.168.0.117"
         },
         "L18": {
           "state": "on",
           "modo": "colour",
           "brillo": 255,
-          "h": 9.0,
-          "s": 1.0,
+          "h": 32.0,
+          "s": 0.72,
           "ip": "192.168.0.118"
         }
       },
@@ -1821,36 +1831,36 @@
         "state": "on",
         "modo": "colour",
         "brillo": 255,
-        "h": 2.0,
-        "s": 1.0
+        "h": 28.0,
+        "s": 0.76
       },
       "192.168.0.110": {
         "state": "on",
         "modo": "colour",
         "brillo": 255,
-        "h": 9.0,
-        "s": 1.0
+        "h": 32.0,
+        "s": 0.72
       },
       "192.168.0.111": {
         "state": "on",
         "modo": "colour",
         "brillo": 255,
-        "h": 18.0,
-        "s": 1.0
+        "h": 37.0,
+        "s": 0.68
       },
       "192.168.0.112": {
         "state": "on",
         "modo": "colour",
         "brillo": 255,
-        "h": 28.0,
-        "s": 1.0
+        "h": 43.0,
+        "s": 0.64
       },
       "192.168.0.113": {
         "state": "on",
         "modo": "colour",
         "brillo": 255,
-        "h": 38.0,
-        "s": 0.98
+        "h": 49.0,
+        "s": 0.58
       },
       "192.168.0.114": {
         "state": "on",
@@ -1863,29 +1873,29 @@
         "state": "on",
         "modo": "colour",
         "brillo": 255,
-        "h": 38.0,
-        "s": 0.98
+        "h": 49.0,
+        "s": 0.58
       },
       "192.168.0.116": {
         "state": "on",
         "modo": "colour",
         "brillo": 255,
-        "h": 28.0,
-        "s": 1.0
+        "h": 43.0,
+        "s": 0.64
       },
       "192.168.0.117": {
         "state": "on",
         "modo": "colour",
         "brillo": 255,
-        "h": 18.0,
-        "s": 1.0
+        "h": 37.0,
+        "s": 0.68
       },
       "192.168.0.118": {
         "state": "on",
         "modo": "colour",
         "brillo": 255,
-        "h": 9.0,
-        "s": 1.0
+        "h": 32.0,
+        "s": 0.72
       },
       "from_bank": "3C-M2.2-Francisco_saca_la_mano_atardecer"
     },
@@ -1929,8 +1939,8 @@
               "L15"
             ],
             "color": {
-              "h": 38,
-              "s": 0.98,
+              "h": 49,
+              "s": 0.58,
               "brillo": 255
             }
           },
@@ -1942,8 +1952,8 @@
               "L12"
             ],
             "color": {
-              "h": 28,
-              "s": 1.0,
+              "h": 43,
+              "s": 0.64,
               "brillo": 255
             }
           },
@@ -1955,8 +1965,8 @@
               "L11"
             ],
             "color": {
-              "h": 18,
-              "s": 1.0,
+              "h": 37,
+              "s": 0.68,
               "brillo": 255
             }
           },
@@ -1968,8 +1978,8 @@
               "L10"
             ],
             "color": {
-              "h": 9,
-              "s": 1.0,
+              "h": 32,
+              "s": 0.72,
               "brillo": 255
             }
           },
@@ -1980,15 +1990,15 @@
               "L9"
             ],
             "color": {
-              "h": 2,
-              "s": 1.0,
+              "h": 28,
+              "s": 0.76,
               "brillo": 255
             }
           }
         ]
       },
       "from_bank": "3C-M2-Vicente_navega_con_Franc",
-      "bank_description": "Atardecer progresivo de un minuto. L14 nace primero en amarillo brillante con fade de 3 segundos. Luego se abren pares de luces cada vez mas rojizas: L13+L15, L16+L12, L17+L11, L18+L10 y finalmente L9 sola.",
+      "bank_description": "Atardecer progresivo de un minuto. L14 conserva su amarillo original y el resto del rectángulo se abre por pares en dorados, ámbar y naranjas luminosos, sin rojos. Las entradas, los fades y el brillo máximo se mantienen.",
       "updated_at": "2026-08-10T01:11:49"
     },
     "3C-M3-Francisco_toca_el_mar": {
@@ -2509,11 +2519,16 @@
               "L17",
               "L15",
               "L14",
-              "L13"
+              "L13",
+              "L9",
+              "L10",
+              "L11",
+              "L12",
+              "L18"
             ],
             "mode": "white",
             "color": {
-              "temp": 4,
+              "temp": 72,
               "brillo": 255
             }
           }
@@ -2526,7 +2541,7 @@
           "base_brightness": 135,
           "tail_brightness": 195,
           "peak_brightness": 255,
-          "temp": 4,
+          "temp": 72,
           "lamps": [
             "L18",
             "L10",
@@ -2590,7 +2605,7 @@
       },
       "updated_at": "2026-08-11T04:20:00",
       "from_bank": "2C-M1-Encuentro-Maria_Vicente",
-      "bank_description": "L9 abre en blanco cálido con L14 y L15 en cian; L16 queda fuera del arranque. A 01:50 el rectángulo pasa a blanco cálido. De 02:05 a 04:34, L9, L11, L13, L15 y L17 sostienen el brillo máximo mientras las otras cinco hacen el giro horario. En 04:34 todas pasan directo al suspiro rojo, que sube en 3 s y enlaza con la respiración. El fucsia y el apagado hasta 05:52 se conservan. L18 vuelve sola en blanco cálido con fade de 10 s."
+      "bank_description": "L9 abre en blanco cálido con L14 y L15 en cian; L16 queda fuera del arranque. A 01:50 el rectángulo pasa a blanco cálido más luminoso B-T072-I255 (unos 3400 K) y conserva ese tono durante el giro. De 02:05 a 04:34, L9, L11, L13, L15 y L17 sostienen el brillo máximo mientras las otras cinco hacen el giro horario. En 04:34 todas pasan directo al suspiro rojo, que sube en 3 s y enlaza con la respiración. El fucsia y el apagado hasta 05:52 se conservan. L18 vuelve sola en blanco cálido con fade de 10 s."
     },
     "3C-M1-Parto_de_Maria": {
       "tipo": "escena_luces",
@@ -2663,7 +2678,8 @@
         "opening_neural_expansion_start_ms": 62000,
         "opening_neural_expansion_fade_ms": 8000,
         "opening_neural_expansion_brightness": 150,
-        "opening_neural_expansion_temp": 4,
+        "opening_neural_expansion_temp": 72,
+        "opening_neural_match_expansion_temp": true,
         "opening_neural_expansion_integrate_ms": 1200,
         "opening_neural_expanded_lamps": [
           "L9",
@@ -2681,6 +2697,7 @@
         "opening_warm_reverse_start_ms": 84000,
         "opening_fixed_support": {
           "start_ms": 90000,
+          "colour_saturation_max": 0.72,
           "lamps": [
             "L9",
             "L11",
@@ -2690,10 +2707,7 @@
           ]
         },
         "opening_warm_reverse_temps": [
-          0,
-          0,
-          0,
-          0
+          72
         ],
         "opening_warm_heartbeat_hue": 8,
         "opening_warm_heartbeat_sat": 0.78,
@@ -2703,7 +2717,7 @@
         "opening_breathing_period_ms": 4800,
         "opening_breathing_low": 12,
         "opening_breathing_peak": 145,
-        "opening_breathing_temp": 0,
+        "opening_breathing_temp": 72,
         "opening_breathing_heartbeat_period_ms": 700,
         "opening_breathing_heartbeat_hue": 0,
         "opening_breathing_heartbeat_sat": 1.0,
@@ -2712,7 +2726,7 @@
         "opening_tension_start_ms": 140000,
         "opening_tension_hue": 13,
         "opening_tension_sat": 0.99,
-        "opening_tension_low": 8,
+        "opening_tension_low": 48,
         "opening_tension_peak": 255,
         "opening_tension_pulse_interval_ms": 250,
         "opening_tension_tick_ms": 80,
@@ -2724,13 +2738,13 @@
         "opening_intensified_start_ms": 204000,
         "opening_intensified_hue": 32,
         "opening_intensified_sat": 0.98,
-        "opening_intensified_low": 8,
+        "opening_intensified_low": 48,
         "opening_intensified_attempt_levels": [
-          70,
-          105,
-          140
+          100,
+          140,
+          180
         ],
-        "opening_intensified_peak": 180,
+        "opening_intensified_peak": 235,
         "opening_intensified_cycle_ms": 1700,
         "opening_intensified_attempt_interval_ms": 300,
         "opening_intensified_attempt_on_ms": 120,
@@ -2747,7 +2761,7 @@
         "opening_final_strobe_red_sat": 1.0,
         "opening_final_strobe_yellow_hue": 48,
         "opening_final_strobe_yellow_sat": 1.0,
-        "opening_final_strobe_low": 8,
+        "opening_final_strobe_low": 48,
         "opening_final_strobe_peak": 255,
         "opening_final_strobe_lamps": [
           "L9",
@@ -2776,7 +2790,7 @@
           "L18"
         ],
         "opening_post_strobe_warm_temp": 0,
-        "opening_post_strobe_warm_brightness": 8,
+        "opening_post_strobe_warm_brightness": 32,
         "opening_post_l20_hue": 0,
         "opening_post_l20_sat": 1.0,
         "opening_post_l20_low": 8,
@@ -2899,7 +2913,7 @@
       },
       "updated_at": "2026-08-28T19:43:39",
       "from_bank": "3C-M1-Parto_de_Maria",
-      "bank_description": "Parto de María. La luz cálida de L18 enlaza con la escena anterior y el arranque conserva sus entradas y la transmisión. De 01:30 a 04:35, L9, L11, L13, L15 y L17 quedan intercaladas como apoyo fijo a I255 mientras las otras cinco mantienen la transmisión, la respiración, los pulsos y el estrobo. El apoyo pasa de blanco cálido a rojo-naranja, ámbar y amarillo fijo según el tramo. A 04:35 el rectángulo vuelve al cálido mínimo y se apaga en 04:52. La escena dura 05:25; L19 y L20 siguen manuales."
+      "bank_description": "Parto de María. La luz cálida de L18 enlaza con la escena anterior y el arranque conserva sus entradas. Desde 01:02 hasta 02:20 el rectángulo usa el mismo blanco cálido más luminoso B-T072 de 2C, sin cambiar las intensidades. De 01:30 a 04:35, L9, L11, L13, L15 y L17 quedan intercaladas como apoyo fijo a I255 mientras las otras cinco mantienen la transmisión, la respiración, los pulsos y el estrobo. Desde 02:20, los pulsos y el estrobo conservan su cadencia con una base I048, y el apoyo fijo se aclara sin perder sus tonos rojo-naranja, ámbar y amarillo. A 04:35 el rectángulo vuelve al cálido tenue I032 y se apaga en 04:52. La escena dura 05:25; L19 y L20 siguen manuales."
     },
     "4C-M1-Maria_en_su_jardin": {
       "tipo": "escena_luces",
@@ -2922,21 +2936,63 @@
             "source_scene": "4C-M1-Florence_el_jardin",
             "duration_ms": 120000,
             "scripted_overrides": {
-              "brightness_support": {
-                "lamp_ids": [
-                  "L15",
-                  "L10",
-                  "L9",
-                  "L17"
-                ],
-                "floor": 230
-              }
+              "dance_fixed_looks": [
+                {
+                  "lamps": [
+                    "L9",
+                    "L10",
+                    "L15",
+                    "L17"
+                  ],
+                  "mode": "white",
+                  "temp": 72,
+                  "brillo": 255
+                }
+              ]
             }
           },
           {
             "source_scene": "4C-M2-Se_marchita_el_jardín",
             "duration_ms": 60000,
             "scripted_overrides": {
+              "keyframes": [
+                {
+                  "t": 0,
+                  "h": 285,
+                  "s": 1.0,
+                  "brillo": 255
+                },
+                {
+                  "t": 18000,
+                  "h": 300,
+                  "s": 0.86,
+                  "brillo": 242
+                },
+                {
+                  "t": 36000,
+                  "h": 330,
+                  "s": 0.72,
+                  "brillo": 218
+                },
+                {
+                  "t": 54000,
+                  "h": 25,
+                  "s": 0.7,
+                  "brillo": 187
+                },
+                {
+                  "t": 72000,
+                  "h": 52,
+                  "s": 0.6,
+                  "brillo": 126
+                },
+                {
+                  "t": 90000,
+                  "h": 82,
+                  "s": 0.38,
+                  "brillo": 24
+                }
+              ],
               "brightness_support": {
                 "lamp_ids": [
                   "L15",
@@ -2983,7 +3039,7 @@
       "created_at": "2026-09-05T00:00:00",
       "updated_at": "2026-09-05T00:00:00",
       "from_bank": "4C-M1-Maria_en_su_jardin",
-      "bank_description": "Escena de 04:54.5. Se conserva el encendido secuencial al máximo. De 01:00 a 04:00, L15, L10, L9 y L17 refuerzan el jardín: siguen la danza y el marchitamiento con brillo alto y sostienen el fondo de los relevos de luciérnaga. Cuando todo pasa a violeta, se retoma el final original hacia naranja fuego."
+      "bank_description": "Escena de 04:54.5. Se conserva el encendido secuencial en violeta al máximo. De 01:00 a 02:00, L9, L10, L15 y L17 quedan fijas en blanco cálido B-T072-I255 mientras las demás danzan. De 02:00 a 03:00, el marchitar conserva sus colores y baja más lentamente de brillo durante los tramos intermedios. Los relevos de luciérnaga y el cierre en naranja fuego quedan intactos."
     },
     "6C-M1-Colapso_de_Vicente": {
       "tipo": "escena_luces",
@@ -3426,6 +3482,7 @@
           "tail_strength": 0.28,
           "mixed_palette": {
             "start_ms": 416000,
+            "brillo_base": 150,
             "color_lamps": [
               "L16",
               "L18",
@@ -3445,7 +3502,7 @@
               "L15"
             ],
             "warm": {
-              "temp": 22,
+              "temp": 72,
               "preview_h": 34
             }
           },
@@ -3453,7 +3510,8 @@
         },
         "late_warm_hold": {
           "start_ms": 486700,
-          "fill_brightness_before_thunder": 38,
+          "fill_brightness_before_thunder": 140,
+          "temp_before_thunder": 72,
           "lamps": [
             "L18",
             "L17",
@@ -3488,7 +3546,7 @@
         }
       },
       "from_bank": "6C-M1-Colapso_de_Vicente",
-      "bank_description": "Colapso de Vicente sincronizado con cuadro6.wav. En la apertura L15 y L17 conservan los dos azules finales de la escena anterior y pasan al cálido junto con L14. L11 vuelve a incorporarse más adelante junto con L18. Desde 02:20 L8 representa el corazón del títere mediante un doble latido rojo-anaranjado que aumenta progresivamente en brillo y frecuencia hasta apagarse exactamente en 03:58.500. El rectángulo cálido atraviesa rabia, calma de saxofón y pulsos de colapso. A las 03:59.300 aparecen dos anticipos en blanco frío nativo; el golpe principal a I255 coincide exactamente con el trueno de 04:00 y deja réplicas hasta 04:04. Luego se abre una ventana de interpretación manual con Sostener MIDI y, desde 05:05, el espacio renace. Desde 06:00, L9, L11, L14 y L16 sostienen el brillo máximo en la onda, conservando el color de cada fase. A 08:06.700, L18, L17, L12 y L13 quedan en B-T000-I255 y las otras seis del rectángulo en B-T000-I038 hasta 09:51.580. Desde ese trueno la secuencia original continúa: segundo trueno a 10:00 y cierre azul/cálido hasta 11:06, con L8 apagada.",
+      "bank_description": "Colapso de Vicente sincronizado con cuadro6.wav. En la apertura L15 y L17 conservan los dos azules finales de la escena anterior y pasan al cálido junto con L14. L11 vuelve a incorporarse más adelante junto con L18. Desde 02:20 L8 representa el corazón del títere mediante un doble latido rojo-anaranjado que aumenta progresivamente en brillo y frecuencia hasta apagarse exactamente en 03:58.500. El rectángulo cálido atraviesa rabia, calma de saxofón y pulsos de colapso. A las 03:59.300 aparecen dos anticipos en blanco frío nativo; el golpe principal a I255 coincide exactamente con el trueno de 04:00 y deja réplicas hasta 04:04. Luego se abre una ventana de interpretación manual con Sostener MIDI y, desde 05:05, el espacio renace. Desde 06:00, L9, L11, L14 y L16 sostienen el brillo máximo en la onda, conservando el color de cada fase. Desde 06:56, la onda mixta conserva el verde agua y suma un blanco cálido más luminoso B-T072; el piso de la onda sube a I150. De 08:06.700 a 09:51.580, el rectángulo queda en blanco cálido B-T072: L18, L17, L12 y L13 a I255, y las otras seis a I140. Desde ese trueno la secuencia original continúa: segundo trueno a 10:00 y cierre azul/cálido hasta 11:06, con L8 apagada.",
       "updated_at": "2026-11-17T00:00:00"
     },
     "7C-M1-Cenando_pez": {
@@ -4590,7 +4648,7 @@
       },
       "scripted_scene": {
         "type": "laberintos_separation_vicente_maria",
-        "summary": "Separación | apoyos blancos L12/L13 | corte 04:05 (L13/L14 y L16 a mitad) | marea azul y cierre",
+        "summary": "Separación | apoyos blancos L10/L12/L13 | corte 04:05 (L13/L14 y L16 a mitad) | marea azul y cierre",
         "duration_ms": 510000,
         "tick_ms": 250,
         "opening_transition_ms": 60000,
@@ -4601,6 +4659,7 @@
         "isolation_start_ms": 245000,
         "opening_neutral_s": 0.04,
         "opening_white_support_lamp_ids": [
+          "L10",
           "L12",
           "L13"
         ],
@@ -4849,7 +4908,7 @@
       "created_at": "2026-09-05T00:00:00",
       "updated_at": "2026-11-18T00:00:00",
       "from_bank": "5C-M1-Separación_Vicente_Maria",
-      "bank_description": "Separación progresiva de Vicente y María. Todas suben en modo Color hasta el máximo en 01:00. A 01:02 L12 y L13 pasan a blanco mientras L18 sigue a L9 en el intercambio. De 04:00 a 04:05, L13 y L14 quedan en blanco al máximo, L16 a media intensidad y L8 respira en cian. En 04:05 L8 sigue encendida y empieza a pasar del cian al azul puro, que alcanza a 08:30. La reconstrucción cálida deja fuera L9, L16, L17 y L18 hasta la danza de 04:59.5. El rectángulo conserva su marea y su cierre.",
+      "bank_description": "Separación progresiva de Vicente y María. Todas suben en modo Color hasta el máximo en 01:00. A 01:02 L10, L12 y L13 pasan a blanco mientras L18 sigue a L9 en el intercambio. De 04:00 a 04:05, L13 y L14 quedan en blanco al máximo, L16 a media intensidad y L8 respira en cian. En 04:05 L8 sigue encendida y empieza a pasar del cian al azul puro, que alcanza a 08:30. La reconstrucción cálida deja fuera L9, L16, L17 y L18 hasta la danza de 04:59.5. El rectángulo conserva su marea y su cierre.",
       "192.168.0.109": {
         "state": "on",
         "modo": "white",
@@ -4930,11 +4989,31 @@
       "lamparas": {},
       "scripted_scene": {
         "type": "laberintos_sunset_sequence",
-        "summary": "04:49.285 | 5 impactos de agua | L16 entra en el quinto | apoyo fijo desde 04:22 | cierre azul",
+        "summary": "04:49.285 | 5 impactos de agua | L14/L15 cálidas desde 01:14.910 | cierre azul",
         "duration_ms": 289285,
         "hard_stop_at_duration": true,
         "realtime_timeline": true,
         "realtime_tick_ms": 40,
+        "accent_windows": [
+          {
+            "start_ms": 74910,
+            "end_ms": 283700,
+            "hold_base": true,
+            "groups": [
+              {
+                "lamps": [
+                  "L14",
+                  "L15"
+                ],
+                "mode": "white",
+                "h": 38,
+                "s": 0.25,
+                "temp": 95,
+                "base_brightness": 255
+              }
+            ]
+          }
+        ],
         "off_lamps": [
           "L8"
         ],
@@ -20945,8 +21024,8 @@
       "created_at": "2026-08-14T12:00:00",
       "updated_at": "2026-11-01T17:46:45",
       "from_bank": "1C-M1-Vicente-cardumen",
-      "bank_description": "L11 abre en cian y L10/L12 se suman a los 2 segundos: las tres llegan encendidas al primer golpe. L16 se incorpora en cian en el quinto impacto (01:11.010). El oleaje, las descargas, las campanas y el colapso conservan sus tiempos. Desde 04:22, L13, L14, L15, L16 y L17 iluminan fijas a I255 mientras las otras cinco parpadean. En 04:43.700 todas participan en la explosión azul; después de los rebotes, sostienen el azul dos segundos antes del fade out. Cierre en 04:49.285, con las diez lámparas apagadas.",
-      "description": "Vicente cardumen: cinco impactos de agua sincronizados con Escena1.wav; L16 entra en el quinto. Desde 04:22 cinco luces sostienen el degradado a brillo máximo. La explosión final azul arranca en 04:43.700 y, tras sus rebotes, el azul se mantiene dos segundos antes del apagón de todo el rectángulo."
+      "bank_description": "L11 abre en cian y L10/L12 se suman a los 2 segundos: las tres llegan encendidas al primer golpe. L16 se incorpora en cian en el quinto impacto (01:11.010). Desde que se asienta el quinto golpe, en 01:14.910, L14 y L15 sostienen un blanco cálido B-T095-I255. Las demás mantienen el oleaje, las descargas, las campanas y el colapso. En 04:43.700 todas participan en la explosión azul; después de los rebotes, sostienen el azul dos segundos antes del fade out. Cierre en 04:49.285, con las diez lámparas apagadas.",
+      "description": "Vicente cardumen: cinco impactos de agua sincronizados con Escena1.wav; L16 entra en el quinto. Desde 01:14.910, L14 y L15 sostienen blanco cálido a brillo máximo. La explosión final azul arranca en 04:43.700 y, tras sus rebotes, el azul se mantiene dos segundos antes del apagón de todo el rectángulo."
     },
     "9C-M1-Vicente_y_las_lilas": {
       "tipo": "escena_luces",
@@ -21215,12 +21294,24 @@
             }
           },
           {
+            "at_ms": 180000,
+            "fade_ms": 0,
+            "mode": "white",
+            "lamps": ["L9", "L18"],
+            "color": {"h": 40, "s": 0.2, "temp": 95, "brillo": 255}
+          },
+          {
+            "at_ms": 180000,
+            "fade_ms": 0,
+            "mode": "white",
+            "lamps": ["L10"],
+            "color": {"h": 40, "s": 0.2, "temp": 95, "brillo": 230}
+          },
+          {
             "at_ms": 210000,
             "fade_ms": 0,
             "mode": "colour",
             "lamps": [
-              "L9",
-              "L10",
               "L11",
               "L12",
               "L13",
@@ -21332,8 +21423,6 @@
           "end_ms": 210000,
           "frame_ms": 120,
           "lamps": [
-            "L9",
-            "L10",
             "L11",
             "L12",
             "L13",
@@ -21348,16 +21437,6 @@
             "brillo": 255
           },
           "sources": {
-            "L9": {
-              "h": 224,
-              "s": 0.98,
-              "brillo": 255
-            },
-            "L10": {
-              "h": 224,
-              "s": 0.98,
-              "brillo": 255
-            },
             "L11": {
               "h": 224,
               "s": 0.98,
@@ -21399,6 +21478,7 @@
           "start_ms": 210000,
           "end_ms": 350000,
           "return_to_scene_from_ms": 312000,
+          "return_to_scene_lamps": ["L9", "L10", "L18"],
           "mode": "flower_sink",
           "all_lamps_action": "trigger_flower_sink_all",
           "all_lamps_actions": [
@@ -21591,7 +21671,7 @@
         }
       },
       "from_bank": "9C-M1-Vicente_y_las_lilas",
-      "bank_description": "Escena del cuadro 9 sincronizada con cuadro9.wav (05:53.103). Abre con L9 y L18 en arena, sin apagado intermedio respecto a 8C. L9 acompaña a L18 en arena hasta el inicio de la fiesta en 00:59.100, cuando se une a la marea azul a I255. Las otras entradas mantienen sus tiempos, con fades cortos hasta I145 o I165, y la fiesta conserva su base I145. Los cuatro pads Lilas al mar están habilitados de 03:30 a 05:50. A partir de 05:12, cada disparo vuelve progresivamente al cierre programado sin retrasarlo; si queda menos de 15 segundos, el efecto se acorta. L11 termina sola en azul brillante para enlazar con 10C-M1-Final.",
+      "bank_description": "Escena del cuadro 9 sincronizada con cuadro9.wav (05:53.103). Abre con L9 y L18 en arena, sin apagado intermedio respecto a 8C. L9 acompaña a L18 en arena hasta el inicio de la fiesta en 00:59.100, cuando se une a la marea azul a I255. Las otras entradas mantienen sus tiempos, con fades cortos hasta I145 o I165, y la fiesta conserva su base I145. Desde 03:00, L9 y L18 sostienen blanco casi neutro B-T095 a I255 y L10 a I230. Tras cada lila, estas tres recuperan el blanco hasta el cierre azul de 05:12. Los cuatro pads Lilas al mar están habilitados de 03:30 a 05:50. A partir de 05:12, cada disparo vuelve progresivamente al cierre programado sin retrasarlo; si queda menos de 15 segundos, el efecto se acorta. L11 termina sola en azul brillante para enlazar con 10C-M1-Final.",
       "updated_at": "2026-11-10T15:29:36"
     },
     "10C-M1-Final": {

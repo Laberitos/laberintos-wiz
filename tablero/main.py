@@ -858,6 +858,12 @@ def start_lamp_status_monitor():
 
 #__________Evnvio de color a las lamparas___________________
 
+async def turn_on_unless_scene_muted(ip, pilot):
+    # Check when the command leaves the queue, not only when it is scheduled.
+    if not is_scene_lamp_temporarily_off(ip):
+        await get_wiz(ip).turn_on(pilot)
+
+
 def send_color_to_lamps(ips, h, s, brillo):
     brillo = safe_brightness(brillo)
 
@@ -870,11 +876,10 @@ def send_color_to_lamps(ips, h, s, brillo):
     loop = get_or_create_event_loop()
 
     for ip in ips:
-        bulb = get_wiz(ip)
         pilot = PilotBuilder(rgb=(r, g, b), brightness=brillo)
 
         try:
-            asyncio.run_coroutine_threadsafe(bulb.turn_on(pilot), loop)
+            asyncio.run_coroutine_threadsafe(turn_on_unless_scene_muted(ip, pilot), loop)
         except Exception as e:
             print(f"[WARN] No se pudo enviar color a {ip}: {e}")
 
@@ -888,11 +893,10 @@ def send_white_to_lamps(ips, brillo, temp):
     loop = get_or_create_event_loop()
 
     for ip in ips:
-        bulb = get_wiz(ip)
         pilot = PilotBuilder(brightness=brillo, colortemp=temp)
 
         try:
-            asyncio.run_coroutine_threadsafe(bulb.turn_on(pilot), loop)
+            asyncio.run_coroutine_threadsafe(turn_on_unless_scene_muted(ip, pilot), loop)
         except Exception as e:
             print(f"[WARN] No se pudo enviar blanco a {ip}: {e}")
 
@@ -928,7 +932,7 @@ def send_lamp_white(ip, brillo_slider, temp_slider):
                 brightness=int(brillo),
                 colortemp=int(temp)
             )
-            await get_wiz(ip).turn_on(pilot)
+            await turn_on_unless_scene_muted(ip, pilot)
         except Exception as e:
             print(f"[send_lamp_white] error {ip}: {e}")
 
@@ -968,7 +972,7 @@ def send_lamp_white_scene(ip, brillo, temp):
                 brightness=int(brillo),
                 colortemp=int(colortemp)
             )
-            await get_wiz(ip).turn_on(pilot)
+            await turn_on_unless_scene_muted(ip, pilot)
         except Exception as e:
             print(f"[send_lamp_white_scene] error {ip}: {e}")
 
@@ -1131,13 +1135,12 @@ async def _send_color_async(ip, h, s, b):
         # brillo mínimo seguro (Wiz hace fallback rojo < 8)
         brillo = max(8, min(255, int(b)))
 
-        light = get_wiz(ip)
         pilot = PilotBuilder(
             rgb=(r, g_val, b_val),
             brightness=brillo
         )
 
-        await light.turn_on(pilot)
+        await turn_on_unless_scene_muted(ip, pilot)
 
     except Exception as e:
         print(f"[send_color_async] Error en {ip}: {e}")
@@ -7123,6 +7126,7 @@ def resolve_scripted_scene_target_ips(scene_data):
         return set()
 
     lamp_ids = set()
+    target_ips = set()
 
     def add_lamp_values(value):
         values = value if isinstance(value, (list, tuple, set)) else [value]
@@ -7148,6 +7152,7 @@ def resolve_scripted_scene_target_ips(scene_data):
                     or key_text == "lamp"
                     or key_text.endswith("_lamp")
                     or key_text.endswith("_lamp_id")
+                    or key_text.endswith("_lamp_ids")
                     or key_text.endswith("_lamps")
                 ) and not key_text.startswith("exclude"):
                     add_lamp_values(child)
@@ -7156,8 +7161,28 @@ def resolve_scripted_scene_target_ips(scene_data):
             for child in value:
                 collect_lamp_lists(child)
 
-    collect_lamp_lists(scripted)
-    target_ips = set()
+    def collect_script_targets(config, parent_phases):
+        collect_lamp_lists(config)
+        script_type = config.get("type")
+        if script_type == "laberintos_blue_ocean_pulse":
+            target_ips.update(ip for ip in SCENE_LAMP_IPS if get_lamp_group(ip) == "efectos")
+        elif script_type in ("bichos_flor_marchita", "laberintos_firefly_petals"):
+            target_ips.update(get_scripted_scene_target_ips({"scripted_scene": config}))
+        elif script_type == "laberintos_composite_scene":
+            for phase in config.get("phases") or []:
+                source = str(phase.get("source_scene") or "").strip()
+                if not source or source in parent_phases:
+                    continue
+                phase_data = load_composite_scene_phase(source)
+                if phase_data is None:
+                    continue
+                phase_config = dict(phase_data.get("scripted_scene") or {})
+                overrides = phase.get("scripted_overrides")
+                if isinstance(overrides, dict):
+                    phase_config.update(overrides)
+                collect_script_targets(phase_config, parent_phases | {source})
+
+    collect_script_targets(scripted, set())
     for ip in SCENE_LAMP_IPS:
         candidate = str(get_lamp_id(ip)).strip().upper()
         candidate = candidate if candidate.startswith("L") else f"L{candidate}"
@@ -7187,8 +7212,8 @@ def set_active_scene_runtime(name=None, scene_data=None):
             target_ips = resolve_scene_effect_target_ips(scene_data)
         except Exception:
             target_ips = None
-        if target_ips is None:
-            target_ips = resolve_scripted_scene_target_ips(scene_data)
+        scripted_ips = resolve_scripted_scene_target_ips(scene_data)
+        target_ips = scripted_ips | (target_ips or set())
         if not target_ips:
             target_ips = {
                 ip for ip in SCENE_LAMP_IPS
@@ -7300,12 +7325,12 @@ def reapply_active_scene_state_to_reconnected_lamp(
         send_off(ip)
         update_lamp_state(ip, mode, hue, saturation, temperature, 0)
         if force or bool(actual_info.get("is_on", False)):
-            scene_name = active_scene_runtime.get("name")
+            scene_frames = active_scene_runtime.get("lamp_states")
 
             def retry_waiting_off():
                 if (
                     not escena_en_ejecucion
-                    or active_scene_runtime.get("name") != scene_name
+                    or active_scene_runtime.get("lamp_states") is not scene_frames
                     or not lamp_status.get(ip, False)
                 ):
                     return
@@ -7424,6 +7449,7 @@ def espacio_midi_set_lamp_power(ip, powered):
             scene_midi_muted_ips.add(ip)
             espacio_midi_effect_ips.add(ip)
             selected_devices[ip].set(False)
+            lamp_state[ip] = {**lamp_state.get(ip, {}), "brightness": 0}
             send_off(ip)
         update_panel_visual(panel)
         sync_espacio_laberintos_current_state(ip)
@@ -7439,6 +7465,7 @@ def espacio_midi_set_lamp_power(ip, powered):
 
     claim_lamps_for_manual_control(ip)
     selected_devices[ip].set(bool(powered))
+    mode = getattr(panel, "last_mode", "colour")
     if powered:
         if safe_brightness(getattr(panel, "last_brillo", 0)) <= 0:
             panel.last_brillo = 180
@@ -7446,12 +7473,16 @@ def espacio_midi_set_lamp_power(ip, powered):
                 panel.brillo_var.set(panel.last_brillo)
             except Exception:
                 pass
-        if getattr(panel, "last_mode", "colour") == "white":
-            send_lamp_white(ip, panel.last_brillo, panel.last_temp)
+        if mode == "white":
+            send_lamp_white_scene(ip, panel.last_brillo, panel.last_temp)
         else:
             send_lamp_color_safe(ip, panel.last_hue, panel.last_sat, panel.last_brillo)
     else:
         send_off(ip)
+    update_lamp_state(
+        ip, mode, panel.last_hue, panel.last_sat, panel.last_temp,
+        panel.last_brillo if powered else 0,
+    )
     update_panel_visual(panel)
     sync_espacio_laberintos_current_state(ip)
 
@@ -7787,6 +7818,19 @@ def get_espacio_midi_flower_overlay_state(ip, now=None, base_state=None):
         "to_color",
         ESPACIO_MIDI_FLOWER_BLUE,
     )
+    base_step, base_brightness = base_state or (None, 0)
+    returning_to_white = (
+        scene_start_ms is not None and base_step is not None and base_step.get("mode") == "white"
+    )
+    if returning_to_white:
+        from_rgb = colorsys.hsv_to_rgb(float(from_h) / 360, float(from_s), 1.0)
+        white_rgb = colorsys.hsv_to_rgb(base_step["h"] / 360, base_step["s"], 1.0)
+        rgb = tuple(interpolate_value(a, b, eased) for a, b in zip(from_rgb, white_rgb))
+        hue, saturation, _ = colorsys.rgb_to_hsv(*rgb)
+        return {
+            "mode": "colour", "h": hue * 360, "s": saturation, "temp": 4000,
+        }, interpolate_value(float(from_b), base_brightness, eased)
+
     overlay_step = {
         "mode": "colour",
         "h": interpolate_hue(float(from_h), float(to_h), eased),
@@ -7794,8 +7838,7 @@ def get_espacio_midi_flower_overlay_state(ip, now=None, base_state=None):
         "temp": 4000,
     }
     brightness = interpolate_value(float(from_b), float(to_b), eased)
-    if scene_start_ms is not None and base_state is not None and progress > 0.5:
-        base_step, base_brightness = base_state
+    if scene_start_ms is not None and base_step is not None and progress > 0.5:
         blend = ease_in_out_sine(2.0 * progress - 1.0)
         overlay_step["h"] = interpolate_hue(overlay_step["h"], base_step["h"], blend)
         overlay_step["s"] = interpolate_value(overlay_step["s"], base_step["s"], blend)
@@ -7964,11 +8007,14 @@ def start_espacio_midi_flower_sink(
     window = get_active_flower_sink_window()
     return_to_scene_from_ms = window.get("return_to_scene_from_ms")
     elapsed_ms = active_scene_runtime.get("elapsed_ms", 0)
-    if return_to_scene_from_ms is not None and elapsed_ms + duration_ms > return_to_scene_from_ms:
+    return_to_closing = return_to_scene_from_ms is not None and elapsed_ms + duration_ms > return_to_scene_from_ms
+    return_to_base = any(get_scripted_lamp_ip(lamp_id) == ip for lamp_id in window.get("return_to_scene_lamps", []))
+    if return_to_closing or return_to_base:
         scripted = active_scene_runtime["data"]["scripted_scene"]
         remaining_ms = max(1, int(scripted["duration_ms"]) - elapsed_ms)
         espacio_midi_flower_states[ip].update(
             scene_start_ms=elapsed_ms, duration_ms=min(duration_ms, remaining_ms),
+            return_to_closing=return_to_closing,
         )
     if note is not None:
         midi_led(int(note), 63)
@@ -8040,7 +8086,7 @@ def trigger_all_espacio_midi_flower_sink(stage=1):
     late_trigger = False
     for ip in ips:
         state = espacio_midi_flower_states.get(ip, {})
-        if "scene_start_ms" in state:
+        if state.get("return_to_closing"):
             late_trigger = True
             duration_ms = state["duration_ms"]
             break
@@ -8056,7 +8102,12 @@ def trigger_all_espacio_midi_flower_sink(stage=1):
             restore_trigger_led,
         )
 
-    detail = "vuelven al cierre de escena." if late_trigger else f"regresan al azul en {duration_ms / 1000:g} segundos."
+    if late_trigger:
+        detail = "vuelven al cierre de escena."
+    elif get_active_flower_sink_window().get("return_to_scene_lamps"):
+        detail = f"vuelven a sus blancos y azules en {duration_ms / 1000:g} segundos."
+    else:
+        detail = f"regresan al azul en {duration_ms / 1000:g} segundos."
     espacio_status_var.set(f"Lilas al mar {int(stage)} ({moment['label']}): {len(ips)} lamparas, excepto L8; {detail}")
     return True
 
@@ -10419,9 +10470,15 @@ def fade_to(ip, tiempo, from_brillo, to_brillo, modo, h=0, s=1, temp=4000, token
             else:
                 send_lamp_white_scene(ip, brillo, temp)
 
+        if apagando:
+            update_lamp_state(ip, modo, h_real, s_real, temp_real, brillo)
+        else:
+            update_lamp_state(ip, modo, h, s, temp, brillo)
         time.sleep(dt)
 
     # ESTADO FINAL EXACTO
+    if fade_token[0] != token:
+        return
     if to_b <= 0:
         send_off(ip)
     else:
@@ -10530,12 +10587,15 @@ def update_lamp_state(ip, modo, h, s, temp, brillo):
         "temp": temp,
         "brightness": brillo
     }
-    lamp_state[ip] = state
     if (
         escena_en_ejecucion
         and ip in active_scene_runtime.get("target_ips", set())
     ):
         active_scene_runtime.setdefault("lamp_states", {})[ip] = dict(state)
+        if is_scene_lamp_temporarily_off(ip):
+            state["brightness"] = 0
+            selected_devices[ip].set(False)
+    lamp_state[ip] = state
 
 
 def get_current_fade_state(ip):
@@ -13268,6 +13328,18 @@ def run_scripted_sunset_sequence_scene(
         dance_tick_ms = max(120, min(1200, int(dance_config.get("tick_ms", 420))))
         dance_start_time = scene_now() - (initial_elapsed_ms / 1000.0)
         support_brightness = build_scripted_support_brightness(scripted)
+        fixed_looks = {}
+        for look in scripted.get("dance_fixed_looks") or []:
+            step = {
+                "mode": look.get("mode", "colour"),
+                "h": float(look.get("h", 30)) % 360,
+                "s": max(0.0, min(1.0, float(look.get("s", 0)))),
+                "temp": int(look.get("temp", 72)),
+                "brillo": safe_brightness(look.get("brillo", 255)),
+            }
+            for lamp_id in look.get("lamps") or []:
+                if (ip := get_scripted_lamp_ip(lamp_id)) in target_ips:
+                    fixed_looks[ip] = step
 
         def dance_tick():
             if fade_token[0] != token:
@@ -13276,6 +13348,9 @@ def run_scripted_sunset_sequence_scene(
             if elapsed_ms >= dance_duration_ms:
                 return
             for index, ip in enumerate(target_ips):
+                if (fixed_step := fixed_looks.get(ip)) is not None:
+                    apply_scripted_lamp(ip, fixed_step, fixed_step["brillo"])
+                    continue
                 step = final_steps_by_ip.get(ip)
                 if not step:
                     continue
@@ -15172,6 +15247,10 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
         dance_all_join_ms,
         int(dance_palette.get("start_ms", dance_all_join_ms)),
     )
+    dance_palette_base_brightness = min(
+        dance_peak_brightness,
+        safe_brightness(dance_palette.get("brillo_base", dance_base_brightness)),
+    )
     dance_color_lamp_ids = [
         str(lamp_id)
         for lamp_id in dance_palette.get("color_lamps")
@@ -15202,6 +15281,9 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
         for lamp_id in late_hold.get("lamps") or ["L18", "L17", "L12", "L13"]
     ]
     late_hold_temp = max(0, min(255, int(late_hold.get("temp", 0))))
+    late_hold_temp_before_thunder = max(
+        0, min(255, int(late_hold.get("temp_before_thunder", late_hold_temp))),
+    )
     late_hold_brightness = safe_brightness(late_hold.get("brillo", 255))
     late_hold_fill_brightness = safe_brightness(late_hold.get("fill_brightness_before_thunder", 0))
     late_hold_preview_h = float(late_hold.get("preview_h", 34)) % 360
@@ -15890,7 +15972,7 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
         clear_manual_hold_override()
         partial_set = set(dance_partial_ips)
 
-        def traveling_wave_brightness(ip, ordered_ips, local_ms):
+        def traveling_wave_brightness(ip, ordered_ips, local_ms, base_brightness):
             if ip not in ordered_ips or not ordered_ips:
                 return dance_peak_brightness
             count = len(ordered_ips)
@@ -15905,7 +15987,7 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
                 tail = dance_tail_strength * (1.0 - (trailing_distance - 0.65) / 2.0)
             level = min(1.0, crest + max(0.0, tail))
             return interpolate_value(
-                dance_base_brightness,
+                base_brightness,
                 dance_peak_brightness,
                 ease_in_out_sine(level),
             )
@@ -15918,12 +16000,15 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
         join_ramp = ease_in_out_sine(
             min(1.0, join_local_ms / dance_join_ramp_ms)
         )
+        mixed_palette_active = elapsed_ms >= dance_palette_start_ms
+        full_wave_base = dance_palette_base_brightness if mixed_palette_active else dance_base_brightness
         for ip in target_ips:
             if ip in partial_set:
                 partial_wave = traveling_wave_brightness(
                     ip,
                     dance_partial_order_ips,
                     partial_local_ms,
+                    dance_base_brightness,
                 )
                 previous_brightness = interpolate_value(
                     dance_peak_brightness,
@@ -15940,6 +16025,7 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
                     ip,
                     dance_full_order_ips,
                     join_local_ms,
+                    full_wave_base,
                 )
                 brightness = interpolate_value(
                     previous_brightness,
@@ -15948,14 +16034,14 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
                 )
             if ip in dance_fixed_ips:
                 brightness = dance_peak_brightness
-            if elapsed_ms >= dance_palette_start_ms and ip in dance_warm_ips:
+            if mixed_palette_active and ip in dance_warm_ips:
                 apply_white(
                     ip,
                     brightness,
                     temperature=dance_warm_temp,
                     preview_h=dance_warm_preview_h,
                 )
-            elif elapsed_ms >= dance_palette_start_ms and ip in dance_color_ips:
+            elif mixed_palette_active and ip in dance_color_ips:
                 apply_colour(
                     ip,
                     dance_color_hue,
@@ -15973,15 +16059,17 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
             apply_off(ip)
         sync_espacio_laberintos_current_state(all_scene_ips)
 
-    def apply_late_warm_hold(fill_brightness=0):
+    def apply_late_warm_hold(*, before_thunder=False):
         clear_manual_hold_override()
+        fill_brightness = late_hold_fill_brightness if before_thunder else 0
+        temperature = late_hold_temp_before_thunder if before_thunder else late_hold_temp
         for ip in target_ips:
             brightness = late_hold_brightness if ip in late_hold_ips else fill_brightness
             if brightness > 0:
                 apply_white(
                     ip,
                     brightness,
-                    temperature=late_hold_temp,
+                    temperature=temperature,
                     preview_h=late_hold_preview_h,
                 )
             else:
@@ -16108,7 +16196,7 @@ def run_scripted_collapse_vicente_scene(scene_data, token, scene_name, start_at_
         for index, late_thunder_start_ms in enumerate(late_thunder_starts_ms):
             late_thunder_end_ms = late_thunder_start_ms + late_thunder_duration_ms
             if elapsed_ms < late_thunder_start_ms:
-                apply_late_warm_hold(late_hold_fill_brightness if index == 0 else 0)
+                apply_late_warm_hold(before_thunder=index == 0)
                 scene_after(
                     min(tick_ms, max(1, late_thunder_start_ms - elapsed_ms)),
                     tick,
@@ -17379,6 +17467,7 @@ def run_scripted_maria_birth_scene(scene_data, token, scene_name, start_at_ms=0)
             scripted.get("opening_neural_expansion_brightness", 150)
         )
         neural_expansion_temp = int(scripted.get("opening_neural_expansion_temp", 4))
+        match_neural_expansion_temp = bool(scripted.get("opening_neural_match_expansion_temp", False))
         neural_expansion_integrate_ms = max(
             0,
             int(scripted.get("opening_neural_expansion_integrate_ms", 1200)),
@@ -17606,6 +17695,7 @@ def run_scripted_maria_birth_scene(scene_data, token, scene_name, start_at_ms=0)
             safe_brightness(scripted.get("opening_final_warm_peak", 255)),
         )
         support_config = scripted.get("opening_fixed_support") or {}
+        support_saturation_max = max(0.0, min(1.0, float(support_config.get("colour_saturation_max", 1.0))))
         support_start_ms = max(
             neural_expansion_end_ms, int(support_config.get("start_ms", duration_ms)),
         )
@@ -17704,6 +17794,9 @@ def run_scripted_maria_birth_scene(scene_data, token, scene_name, start_at_ms=0)
 
         def apply_fixed_support(colour, temp):
             changed_ips = []
+            if colour is not None:
+                hue, sat = colour
+                colour = (hue, min(sat, support_saturation_max))
             look = (colour, temp)
             for ip in support_ips.values():
                 if not lamp_status.get(ip, True):
@@ -18113,8 +18206,12 @@ def run_scripted_maria_birth_scene(scene_data, token, scene_name, start_at_ms=0)
                             brightness = neural_expansion_brightness + (
                                 (brightness - neural_expansion_brightness) * integrate_progress
                             )
-                        temp_values = warm_reverse_temp_values if warm_reverse_phase else neural_temp_values
-                        temp = temp_values[index % len(temp_values)]
+                        if warm_reverse_phase:
+                            temp = warm_reverse_temp_values[index % len(warm_reverse_temp_values)]
+                        elif match_neural_expansion_temp and (neural_entry_phase or expanded_neural_phase):
+                            temp = neural_expansion_temp
+                        else:
+                            temp = neural_temp_values[index % len(neural_temp_values)]
                         set_panel_white(ip, brightness, temp)
                         changed_ips.append(ip)
 
@@ -21258,7 +21355,8 @@ def aplicar_escena(nombre_escena, start_at_ms=0, follow_ableton=False):
                 )
             )
 
-            if sin_cambios:
+            if sin_cambios and destino_on:
+                update_lamp_state(ip, to_mode, to_h, to_s, to_temp, to_brillo)
                 print(f"[SKIP] {ip}: sin cambios reales")
                 continue
 
@@ -21302,7 +21400,15 @@ def aplicar_escena(nombre_escena, start_at_ms=0, follow_ableton=False):
                 lambda data=escena, token=nuevo_token, name=nombre_escena: apply_scene_effects_for_execution(data, token, name)
             )
         else:
-            root.after(0, lambda: finalizar_escena(nuevo_token, nombre_escena))
+            def finish_fixed_scene():
+                if fade_token[0] != nuevo_token:
+                    return
+                for ip in online_ips:
+                    brightness = lamp_state.get(ip, {}).get("brightness", 0)
+                    selected_devices[ip].set(safe_brightness(brightness) > 0)
+                finalizar_escena(nuevo_token, nombre_escena)
+
+            root.after(0, finish_fixed_scene)
 
     threading.Thread(target=worker, daemon=True).start()
 

@@ -12,9 +12,9 @@ ROOT = Path(__file__).resolve().parents[1]
 NAME = "1C-M1-Vicente-cardumen"
 RECTANGLE = {f"L{number}" for number in range(9, 19)}
 SUPPORT = {
-    "L13": (185, 0.98, 255), "L14": (165, 0.97, 255),
-    "L15": (149, 0.98, 255), "L16": (149, 0.98, 255), "L17": (149, 0.98, 255),
+    "L13": (185, 0.98, 255), "L16": (149, 0.98, 255), "L17": (149, 0.98, 255),
 }
+WARM_SUPPORT = {"L14", "L15"}
 
 
 class CardumenTimelineTests(unittest.TestCase):
@@ -29,7 +29,7 @@ class CardumenTimelineTests(unittest.TestCase):
             "get_scripted_lamp_ip", "interpolate_value", "interpolate_hue",
         )
 
-    def snapshot(self, ms):
+    def snapshot(self, ms, *, script=None, white_commands=None):
         lamps = RECTANGLE | {"L8"}
         state = {}
 
@@ -39,6 +39,10 @@ class CardumenTimelineTests(unittest.TestCase):
         def record(ip, mode, hue, saturation, temp, brightness):
             state[ip] = (hue, saturation, brightness)
 
+        def record_white(ip, brightness, temp):
+            if white_commands is not None:
+                white_commands[ip] = (temp, brightness)
+
         self.runtime.update(
             math=math, fade_token=["test"], panels={},
             SCENE_LAMP_IPS=lamps, get_lamp_id=lambda ip: ip,
@@ -46,14 +50,14 @@ class CardumenTimelineTests(unittest.TestCase):
             selected_devices={ip: FakeVar() for ip in lamps},
             get_scene_timeline=lambda: (lambda: 0, nothing),
             claim_lamps_for_manual_control=nothing,
-            send_off=nothing, send_lamp_color_safe=nothing, send_lamp_white_scene=nothing,
+            send_off=nothing, send_lamp_color_safe=nothing, send_lamp_white_scene=record_white,
             sync_espacio_laberintos_current_state=nothing,
             get_espacio_midi_flower_overlay_state=nothing,
             update_lamp_state=record,
         )
         with redirect_stdout(StringIO()):
             self.runtime["run_scripted_sunset_sequence_scene"](
-                {"scripted_scene": self.scene}, "test", NAME,
+                {"scripted_scene": self.scene if script is None else script}, "test", NAME,
                 start_at_ms=ms, manage_progress=False,
             )
         return state
@@ -87,6 +91,25 @@ class CardumenTimelineTests(unittest.TestCase):
         first_pulse = self.snapshot(262100)["L9"][2]
         self.assertNotEqual(self.snapshot(262250)["L9"][2], first_pulse)
         self.assertNotEqual(self.snapshot(279170)["L9"][2], self.snapshot(279330)["L9"][2])
+
+    def test_l14_and_l15_hold_warm_white_only_between_the_impact_sequences(self):
+        before = dict(self.scene)
+        del before["accent_windows"]
+
+        for ms in (74909, 74910, 100000, 159200, 175500, 190000, 240000, 262180, 283699, 283700, 283800, 289250):
+            with self.subTest(ms=ms):
+                white = {}
+                original = self.snapshot(ms, script=before)
+                current = self.snapshot(ms, white_commands=white)
+                if 74910 <= ms < 283700:
+                    self.assertEqual(white, {lamp: (95, 255) for lamp in WARM_SUPPORT})
+                    self.assertEqual({lamp: current[lamp] for lamp in WARM_SUPPORT},
+                                     {lamp: (38, 0.25, 255) for lamp in WARM_SUPPORT})
+                    self.assertEqual({lamp: current[lamp] for lamp in current.keys() - WARM_SUPPORT},
+                                     {lamp: original[lamp] for lamp in original.keys() - WARM_SUPPORT})
+                else:
+                    self.assertEqual(white, {})
+                    self.assertEqual(current, original)
 
     def test_every_lamp_joins_the_last_impact_holds_blue_and_fades_off(self):
         self.assertEqual(self.scene["duration_ms"], 289285)

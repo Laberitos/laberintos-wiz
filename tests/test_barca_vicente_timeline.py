@@ -21,6 +21,7 @@ FINALE = "10C-M1-Final"
 SALUDO = "11C-M1-Saludo_final"
 LAMPS = {f"L{number}" for number in range(8, 19)}
 SUPPORT = {"L11", "L16"}
+LILAS_WHITE = {"L9": 255, "L10": 230, "L18": 255}
 
 
 class BarcaVicenteTimelineTests(unittest.TestCase):
@@ -87,7 +88,7 @@ class BarcaVicenteTimelineTests(unittest.TestCase):
         self.assertEqual(finished, [355000])
         return frames
 
-    def sequence_at(self, script, name, ms=0, *, finish=False, pad=None):
+    def sequence_at(self, script, name, ms=0, *, finish=False, pad=None, until_ms=None):
         states = {}
         off_commands = set()
         now = 0
@@ -95,7 +96,7 @@ class BarcaVicenteTimelineTests(unittest.TestCase):
         order = count()
 
         def schedule(delay, callback):
-            if finish:
+            if finish or until_ms is not None:
                 heapq.heappush(jobs, (now + delay, next(order), callback))
 
         def record(ip, mode, hue, sat, temp, brightness):
@@ -138,7 +139,7 @@ class BarcaVicenteTimelineTests(unittest.TestCase):
                 self.runtime["panels"] = dict.fromkeys(LAMPS)
                 self.assertTrue(self.runtime["trigger_all_espacio_midi_flower_sink"](pad))
                 self.runtime["panels"] = {}
-            while jobs:
+            while jobs and (until_ms is None or ms + jobs[0][0] <= until_ms):
                 now, _, callback = heapq.heappop(jobs)
                 callback()
         if finish:
@@ -267,7 +268,7 @@ class BarcaVicenteTimelineTests(unittest.TestCase):
 
     def test_late_lilas_pads_light_the_rectangle_and_do_not_overrun_the_scene(self):
         self.sequence_at(self.lilas, LILAS, 294000, pad=1)
-        self.assertNotIn("scene_start_ms", self.runtime["espacio_midi_flower_states"]["L9"])
+        self.assertNotIn("scene_start_ms", self.runtime["espacio_midi_flower_states"]["L11"])
         self.sequence_at(self.lilas, LILAS, 311000, pad=1)
         self.assertEqual(self.runtime["espacio_midi_flower_states"]["L9"]["scene_start_ms"], 311000)
 
@@ -294,6 +295,30 @@ class BarcaVicenteTimelineTests(unittest.TestCase):
         self.assertEqual({ip for ip, state in end.items() if state[-1] > 0}, {"L11"})
         self.assertEqual(end["L11"], ("colour", 224, 0.98, 255))
         self.assertFalse(self.runtime["espacio_midi_flower_states"])
+
+    def test_lilas_white_support_starts_at_three_minutes_and_joins_the_blue_close(self):
+        expected = {ip: ("white", 40, 0.2, brightness) for ip, brightness in LILAS_WHITE.items()}
+        for ms in (179999, 180000, 210000, 311999):
+            with self.subTest(ms=ms):
+                frame, _ = self.sequence_at(self.lilas, LILAS, ms)
+                white = {ip: look for ip, look in frame.items() if look[0] == "white"}
+                self.assertEqual(white, {} if ms < 180000 else expected)
+        frame, _ = self.sequence_at(self.lilas, LILAS, 312000)
+        self.assertEqual({frame[ip] for ip in LAMPS - {"L8"}}, {("colour", 240, 1.0, 90)})
+
+    def test_all_four_lilas_pads_return_the_three_support_lamps_to_white(self):
+        expected = {ip: ("white", 40, 0.2, brightness) for ip, brightness in LILAS_WHITE.items()}
+        for stage, moment in enumerate(self.lilas["manual_midi_window"]["moments"], start=1):
+            with self.subTest(stage=stage):
+                frame, _ = self.sequence_at(self.lilas, LILAS, 211000, pad=stage)
+                self.assertEqual({frame[ip][1] for ip in LAMPS - {"L8"}}, {moment["from_color"]["h"]})
+                mid, _ = self.sequence_at(self.lilas, LILAS, 211000, pad=stage, until_ms=225700)
+                self.assertTrue(all(mid[ip][0] == "colour" and mid[ip][2] < 0.3 for ip in LILAS_WHITE))
+                frame, _ = self.sequence_at(self.lilas, LILAS, 211000, pad=stage, until_ms=226200)
+                self.assertEqual({ip: frame[ip] for ip in LILAS_WHITE}, expected)
+                target = moment["to_color"]
+                remaining = LAMPS - LILAS_WHITE.keys() - {"L8"}
+                self.assertEqual({frame[ip] for ip in remaining}, {("colour", target["h"], target["s"], target["brillo"])})
 
     def test_finale_exchanges_l17_and_l14_at_the_end_of_the_pause(self):
         self.assertEqual(self.final, self.bank_final)

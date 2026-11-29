@@ -38,6 +38,7 @@ class MariaJardinTimelineTests(unittest.TestCase):
         order = count()
         jobs = []
         frames = {ip: [] for ip in RECTANGLE}
+        white = {ip: [] for ip in RECTANGLE}
         phases = []
 
         def schedule(delay, callback):
@@ -57,6 +58,7 @@ class MariaJardinTimelineTests(unittest.TestCase):
             get_scene_timeline=lambda: (lambda: now / 1000, schedule),
             claim_lamps_for_manual_control=nothing, send_off=nothing,
             send_lamp_color_safe=nothing, sync_espacio_laberintos_current_state=nothing,
+            send_lamp_white_scene=lambda ip, level, temp: white[ip].append((now, level, temp)),
             get_scene_timing=get_scene_timing, start_scene_progress=nothing, finalizar_escena=nothing,
             update_lamp_state=record, set_estado_escena=lambda *args: phases.append(now),
             load_escenas=lambda: self.project, load_bank_scenes=lambda: self.bank,
@@ -66,40 +68,61 @@ class MariaJardinTimelineTests(unittest.TestCase):
             while jobs:
                 now, _, callback = heapq.heappop(jobs)
                 callback()
-        return phases, frames
+        return phases, frames, white
 
     def test_support_is_only_configured_in_the_composite(self):
         script = self.scene["scripted_scene"]
         self.assertEqual(script, self.bank["datos"][NAME]["scene_data"]["scripted_scene"])
         self.assertEqual([phase["duration_ms"] for phase in script["phases"]], [120000, 60000, 114500])
+        garden, wither, fireflies = script["phases"]
+        self.assertEqual(garden["scripted_overrides"]["dance_fixed_looks"], [
+            {"lamps": ["L9", "L10", "L15", "L17"], "mode": "white", "temp": 72, "brillo": 255},
+        ])
         for phase in script["phases"]:
             source = self.project["datos"][phase["source_scene"]]["scripted_scene"]
             self.assertNotIn("brightness_support", source)
+            self.assertNotIn("dance_fixed_looks", source)
+        for phase in (wither, fireflies):
             self.assertEqual(set(phase["scripted_overrides"]["brightness_support"]["lamp_ids"]), SUPPORT)
 
-    def test_support_raises_only_the_intended_lamps_and_keeps_the_original_ending(self):
+    def test_dance_support_and_brighter_wither_preserve_the_timeline_and_ending(self):
         prior = deepcopy(self.scene)
-        for phase in prior["scripted_scene"]["phases"]:
-            phase["scripted_overrides"].pop("brightness_support")
-        old_phases, before = self.render(prior)
-        phases, after = self.render(self.scene)
+        garden, wither, _ = prior["scripted_scene"]["phases"]
+        del garden["scripted_overrides"]["dance_fixed_looks"]
+        garden["scripted_overrides"]["brightness_support"] = {"lamp_ids": sorted(SUPPORT), "floor": 230}
+        del wither["scripted_overrides"]["keyframes"]
+        old_phases, before, _ = self.render(prior)
+        phases, after, white = self.render(self.scene)
         self.assertEqual(phases, old_phases)
+        self.assertEqual(phases[:2], [0, 120000])
+        self.assertTrue(180000 <= phases[2] <= 180250)
         _, wither_start, firefly_start = phases
         outro_start = firefly_start + 60000
 
-        for ip in RECTANGLE - SUPPORT:
-            self.assertEqual(after[ip], before[ip])
+        for ip in RECTANGLE:
+            with self.subTest(ip=ip):
+                unchanged = lambda frame: frame[0] < 60000 or frame[0] >= firefly_start
+                self.assertEqual(list(filter(unchanged, after[ip])), list(filter(unchanged, before[ip])))
+                dance = [frame for frame in after[ip] if 60000 <= frame[0] < wither_start]
+                if ip in SUPPORT:
+                    self.assertEqual(white[ip][0], (60000, 255, 72))
+                    self.assertEqual({(b, t) for _, b, t in white[ip]}, {(255, 72)})
+                    self.assertTrue(all(ms < wither_start for ms, _, _ in white[ip]))
+                else:
+                    self.assertEqual(white[ip], [])
+                    self.assertEqual(dance, [frame for frame in before[ip] if 60000 <= frame[0] < wither_start])
+                    self.assertGreater(len({frame[-1] for frame in dance}), 2)
+
+                old_wither = [frame for frame in before[ip] if wither_start <= frame[0] < firefly_start]
+                new_wither = [frame for frame in after[ip] if wither_start <= frame[0] < firefly_start]
+                self.assertEqual([frame[:3] for frame in new_wither], [frame[:3] for frame in old_wither])
+                self.assertTrue(all(new[-1] >= old[-1] for new, old in zip(new_wither, old_wither)))
+                self.assertGreater(max(new[-1] - old[-1] for new, old in zip(new_wither, old_wither)), 0)
+                self.assertEqual(new_wither[0][1:], (285, 1.0, 255))
+                self.assertEqual(new_wither[-1], old_wither[-1])
+
         for ip in SUPPORT:
             with self.subTest(ip=ip):
-                unchanged = lambda frame: frame[0] < 60000 or frame[0] >= outro_start
-                self.assertEqual(list(filter(unchanged, after[ip])), list(filter(unchanged, before[ip])))
-                self.assertEqual([frame[:3] for frame in after[ip]], [frame[:3] for frame in before[ip]])
-                dance = [b for t, _, _, b in after[ip] if 60000 <= t < wither_start]
-                self.assertGreater(len(set(dance)), 2)
-                self.assertGreaterEqual(min(dance), 230)
-                wither = [b for t, _, _, b in after[ip] if wither_start <= t < firefly_start]
-                self.assertEqual(max(wither), 255)
-                self.assertTrue(230 <= min(wither) <= 232)
                 background = {(h, s, b) for t, h, s, b in after[ip] if firefly_start <= t < outro_start}
                 self.assertTrue(background)
                 self.assertEqual(background, {(82, 0.38, 230)})

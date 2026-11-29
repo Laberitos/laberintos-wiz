@@ -15,6 +15,7 @@ NAME = "2C-M1-Encuentro-Maria_Vicente"
 PERIMETER = ("L16", "L17", "L18", "L9", "L10", "L11", "L12", "L13", "L14", "L15")
 MOVING = set(PERIMETER[::2])
 SUPPORT = set(PERIMETER[1::2])
+WARM_IMPACT_TEMP = 72
 
 
 class EncuentroTimelineTests(unittest.TestCase):
@@ -71,7 +72,7 @@ class EncuentroTimelineTests(unittest.TestCase):
     def test_bank_and_project_scripts_are_equal(self):
         self.assertEqual(self.scene, self.bank_scene)
 
-    def test_opening_changes_but_all_lamps_are_warm_at_150(self):
+    def test_opening_keeps_its_tone_until_the_brighter_warm_impact_at_150(self):
         self.start_scene()
         self.advance(30000)
         on = {ip for ip, state in self.state.items() if state[-1] > 0}
@@ -82,8 +83,13 @@ class EncuentroTimelineTests(unittest.TestCase):
         self.assertEqual(self.state["L17"][1:3], (166, 1.0))
         self.assertEqual(self.state["L17"][-1], 255)
         self.assertEqual(self.state["L16"][-1], 0)
+        self.advance(109999)
+        self.assertEqual((self.state["L9"][0], self.state["L9"][3]), ("white", 4))
+        self.assertEqual(self.state["L14"][0], "colour")
+        self.assertEqual(self.state["L16"][-1], 0)
         self.advance(110000)
-        self.assertTrue(all(self.state[ip][0] == "white" and self.state[ip][3:] == (4, 255) for ip in PERIMETER))
+        self.assertEqual({(mode, temp, level) for mode, _, _, temp, level in self.state.values()},
+                         {("white", WARM_IMPACT_TEMP, 255)})
 
     def test_chase_keeps_alternate_lamps_fixed_from_205(self):
         self.assertEqual(set(self.scene["clockwise_chase"]["lamps"]), MOVING)
@@ -94,10 +100,13 @@ class EncuentroTimelineTests(unittest.TestCase):
         early = {ip: self.state[ip][-1] for ip in MOVING}
         self.advance(126600)
         self.assertNotEqual({ip: self.state[ip][-1] for ip in MOVING}, early)
+        self.assertEqual({self.state[ip][3] for ip in PERIMETER}, {WARM_IMPACT_TEMP})
         self.advance(273999)
         fixed_events = [level for time, ip, _, level in self.events if time >= 125000 and ip in SUPPORT]
         self.assertTrue(all(level == 255 for level in fixed_events))
-        self.assertTrue(all(self.state[ip][3:] == (4, 255) for ip in SUPPORT))
+        self.assertTrue(all(self.state[ip][3:] == (WARM_IMPACT_TEMP, 255) for ip in SUPPORT))
+        self.assertEqual({(self.state[ip][0], self.state[ip][3]) for ip in MOVING},
+                         {("white", WARM_IMPACT_TEMP)})
         self.assertGreater(len({self.state[ip][-1] for ip in MOVING}), 1)
 
     def test_fast_red_sigh_never_returns_to_warm_during_handoff(self):
